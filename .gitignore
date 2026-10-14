@@ -1,0 +1,3 @@
+# OS / editor files (frontend/.gitignore covers the app itself)
+.DS_Store
+Thumbs.db

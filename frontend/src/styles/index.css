@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Components never use raw hex values. They use these semantic roles
+ * through Tailwind utilities (bg-surface, text-ink-2, border-line, …), so light and dark
+ * themes swap in one place. Every text/background pair below has been checked against
+ * WCAG 2.1 AA (NFR-ACC-001): ink 4.5:1 or better, large text and UI 3:1 or better.
+ *
+ * Dark mode is keyed on <html data-theme="dark">, which ThemeProvider sets after
+ * resolving "system" with matchMedia.
+ */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light;
+  --canvas: #f6f6f3;
+  --surface: #ffffff;
+  --surface-2: #f1f0ec;
+  --surface-3: #e7e6e0;
+  --line: rgb(11 11 11 / 0.1);
+  --line-strong: rgb(11 11 11 / 0.18);
+  /* Input/select/textarea outline: 3:1 or better on surface, canvas and surface-2 (WCAG 1.4.11).
+     line-strong is a divider (1.5:1) and too faint to show where a field is. */
+  --control-border: #85847d;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #66655f;
+
+  --accent: #0f6b4a;
+  --accent-hover: #0b593d;
+  --accent-soft: #e2f0e9;
+  --on-accent: #ffffff;
+  --focus: #2a78d6;
+
+  /* Status: TEXT tones (4.5:1 or better on surface) and SOFT backgrounds. Always pair with an icon + label. */
+  --good: #006300;
+  --good-soft: #e6f4e6;
+  --warn: #8a5300;
+  --warn-soft: #fdf3dc;
+  --bad: #b42318;
+  --bad-soft: #fde8e6;
+  --info: #1c5cab;
+  --info-soft: #e5effb;
+
+  /* Charts: validated reference palette (dataviz skill). Order is fixed; never cycle. */
+  --chart-surface: #ffffff;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --chart-grid: #e1e0d9;
+  --chart-axis: #c3c2b7;
+  /* Non-text marks only (3.6:1 on white). Axis tick labels are text and use --ink-3. */
+  --chart-muted: #898781;
+  /* Status fills for meters and markers (non-text). */
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+  --meter-track: #cde2fb;
+  --meter-fill: #2a78d6;
+  /* Budget meter "close to limit" fill: ≥3:1 against the track and the surface (WCAG 1.4.11). */
+  --meter-warning: #b06d00;
+
+  /* Modal backdrop and switch thumb. */
+  --scrim: rgb(11 11 11 / 0.5);
+  --switch-thumb: #ffffff;
+  /* Unchecked switch track: 3.3:1 against the surface (WCAG 1.4.11 non-text contrast). */
+  --switch-off: #8e8d86;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0f0f0e;
+  --surface: #1a1a19;
+  --surface-2: #232321;
+  --surface-3: #2e2e2b;
+  --line: rgb(255 255 255 / 0.1);
+  --line-strong: rgb(255 255 255 / 0.2);
+  --control-border: #75746d;
+  --ink: #ffffff;
+  --ink-2: #c3c2b7;
+  --ink-3: #a3a29a;
+
+  --accent: #3fb984;
+  --accent-hover: #5cc898;
+  --accent-soft: #15302a;
+  --on-accent: #06140e;
+  --focus: #6da7ec;
+
+  --good: #4cc94c;
+  --good-soft: #142a14;
+  --warn: #f5b83d;
+  --warn-soft: #33270f;
+  --bad: #ff8a80;
+  --bad-soft: #3a1714;
+  --info: #86b6ef;
+  --info-soft: #14243a;
+
+  --chart-surface: #1a1a19;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --chart-grid: #2c2c2a;
+  --chart-axis: #383835;
+  --chart-muted: #898781;
+  --meter-track: #17375e;
+  --meter-fill: #3987e5;
+  --meter-warning: #fab219;
+
+  --scrim: rgb(0 0 0 / 0.65);
+  --switch-thumb: #ffffff;
+  --switch-off: #6b6a64;
+}
+
+@theme inline {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-control-border: var(--control-border);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-focus: var(--focus);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-status-good: var(--status-good);
+  --color-status-warning: var(--status-warning);
+  --color-status-serious: var(--status-serious);
+  --color-status-critical: var(--status-critical);
+  --color-meter-track: var(--meter-track);
+  --color-meter-fill: var(--meter-fill);
+  --color-meter-warning: var(--meter-warning);
+  --color-scrim: var(--scrim);
+  --color-switch-thumb: var(--switch-thumb);
+  --color-switch-off: var(--switch-off);
+}
+
+@layer base {
+  html {
+    background-color: var(--canvas);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    min-height: 100dvh;
+    background-color: var(--canvas);
+    font-family: var(--font-sans);
+  }
+  /* One visible, high-contrast focus ring everywhere (NFR-UI-001 keyboard operability). */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  /* Numbers that line up in columns use tabular figures; big standalone figures do not. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  /* "Download PDF" (Scope FR13) prints light-on-white even when the app is in dark mode. */
+  :root,
+  [data-theme="dark"] {
+    color-scheme: light;
+    --canvas: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f1f0ec;
+    --surface-3: #e7e6e0;
+    --line: rgb(11 11 11 / 0.1);
+    --line-strong: rgb(11 11 11 / 0.18);
+    --control-border: #85847d;
+    --ink: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-3: #66655f;
+    --accent: #0f6b4a;
+    --accent-soft: #e2f0e9;
+    --on-accent: #ffffff;
+    --good: #006300;
+    --good-soft: #e6f4e6;
+    --warn: #8a5300;
+    --warn-soft: #fdf3dc;
+    --bad: #b42318;
+    --bad-soft: #fde8e6;
+    --info: #1c5cab;
+    --info-soft: #e5effb;
+    --meter-track: #cde2fb;
+    --meter-fill: #2a78d6;
+    --meter-warning: #b06d00;
+  }
+  .no-print {
+    display: none !important;
+  }
+  body,
+  html {
+    background: #fff !important;
+  }
+}
