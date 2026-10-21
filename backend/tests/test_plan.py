@@ -239,7 +239,7 @@ def test_unusable_model_output_is_rejected_and_keeps_the_previous_plan(linked, d
         "not json": lambda p: "Sorry, I can't do that.",
         "wrong step count": lambda p: json.dumps({"summary": "s", "patterns": [], "steps": [], "savingsRationale": "a", "adjustmentRationale": "b", "investmentText": "c"}),
         "invented figure": lambda p: _with_summary(p, "You will have $999,999 by spring."),
-        "promised action": lambda p: _with_summary(p, "Commerce Dash will transfer your savings each month."),
+        "promised action": lambda p: _with_summary(p, "Aura Economics will transfer your savings each month."),
         "empty text": lambda p: _with_summary(p, "   "),
     }
     for name, override in bad_outputs.items():

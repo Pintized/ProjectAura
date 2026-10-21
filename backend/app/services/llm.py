@@ -7,7 +7,7 @@ import anthropic
 
 from app.config import Settings, get_settings
 
-log = logging.getLogger("commerce_dash.llm")
+log = logging.getLogger("aura_economics.llm")
 
 
 class LLMUnavailable(Exception):

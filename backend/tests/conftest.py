@@ -28,7 +28,7 @@ from app.services.llm import get_llm  # noqa: E402
 from app.services.plaid_client import get_plaid  # noqa: E402
 from tests.fakes import FakeLLM, FakePlaid  # noqa: E402
 
-CSRF = {"X-Requested-With": "commerce-dash"}
+CSRF = {"X-Requested-With": "aura-economics"}
 PASSWORD = "correct-horse-9"
 
 

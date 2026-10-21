@@ -45,7 +45,7 @@ class Browser {
 
   async call(method: string, path: string, body?: unknown, opts: { csrf?: boolean; origin?: string; root?: boolean } = {}) {
     const headers: Record<string, string> = { Accept: 'application/json' }
-    if (opts.csrf !== false) headers['X-Requested-With'] = 'commerce-dash'
+    if (opts.csrf !== false) headers['X-Requested-With'] = 'aura-economics'
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (this.cookies.size) headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ')
     if (opts.origin) headers.Origin = opts.origin

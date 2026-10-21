@@ -11,7 +11,7 @@ import tempfile
 
 from cryptography.fernet import Fernet
 
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{tempfile.gettempdir()}/commerce_dash_contract.db")
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{tempfile.gettempdir()}/aura_economics_contract.db")
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["CORS_ORIGINS"] = "http://localhost:5173"
 os.environ["POST_LINK_REFRESH_DELAY_SECONDS"] = "-1"  # no background refresh while the check runs its outage scenarios

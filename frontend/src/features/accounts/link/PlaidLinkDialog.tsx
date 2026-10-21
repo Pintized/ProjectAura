@@ -188,7 +188,7 @@ export function PlaidLinkDialog({ open, onOpenChange, onLinked }: PlaidLinkDialo
         onOpenChange(next)
       }}
       title={PLAID_DIALOG_TITLE}
-      description="Plaid securely connects your bank to Commerce Dash. Commerce Dash never sees your bank password and only gets read-only access."
+      description="Plaid securely connects your bank to Aura Economics. Aura Economics never sees your bank password and only gets read-only access."
       hideClose={phase.name === 'linking'}
     >
       {body}

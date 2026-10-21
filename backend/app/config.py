@@ -11,11 +11,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_env: str = "development"
-    database_url: str = "sqlite:///./commerce_dash.db"
+    database_url: str = "sqlite:///./aura_economics.db"
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
 
     cookie_secure: bool = True
-    cookie_name: str = "cd_session"
+    cookie_name: str = "ae_session"
     session_idle_hours: int = 24
     session_max_days: int = 14
 

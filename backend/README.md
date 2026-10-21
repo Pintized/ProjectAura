@@ -1,6 +1,6 @@
-# Commerce Dash API
+# Aura Economics API
 
-FastAPI service for Commerce Dash, mounted under `/api/v1`. It implements the contract in
+FastAPI service for Aura Economics, mounted under `/api/v1`. It implements the contract in
 [`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md): camelCase JSON, money as integer cents,
 the `{ "error": { code, message, fieldErrors } }` envelope, httpOnly session cookies, CSRF header checks, and CORS with credentials.
 
@@ -33,7 +33,7 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_ENV` | `development` | `production` refuses to start without `TOKEN_ENCRYPTION_KEY` and with `COOKIE_SECURE=false`. |
-| `DATABASE_URL` | `sqlite:///./commerce_dash.db` | Any SQLAlchemy URL. Tables are created at startup. |
+| `DATABASE_URL` | `sqlite:///./aura_economics.db` | Any SQLAlchemy URL. Tables are created at startup. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Exact origins, comma separated. A wildcard is refused at startup (it cannot be combined with credentials). |
 | `COOKIE_SECURE` | `true` | Sets the `Secure` flag on the session cookie. Browsers accept it on `http://localhost`. |
 | `SESSION_IDLE_HOURS` / `SESSION_MAX_DAYS` | `24` / `14` | Inactivity timeout and absolute session lifetime. |
@@ -124,13 +124,13 @@ contract/check.mts   live contract check
 - **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
 - **Failures keep data:** a failed refresh marks accounts `stale` and keeps balances, transactions and timestamps. A failed plan keeps the previous plan. A failed chat saves neither message. Budgets never fail because of the generator.
 - **What the generator sees:** only the masked, aggregated summary built in `services/context.py` (contract section 6.1). Account names, masks, institution names, ids, email, surname and bank credentials are never included; profile answers are included only while `aiUsesProfile` is on.
-- **Generated text is checked:** dollar figures must come from the supplied data, and text that promises Commerce Dash will move money is rejected. Plan wording is retried once, then the request fails with `503 llm_unavailable`.
+- **Generated text is checked:** dollar figures must come from the supplied data, and text that promises Aura Economics will move money is rejected. Plan wording is retried once, then the request fails with `503 llm_unavailable`.
 
 ## Error codes beyond the contract table
 
 | Status | Code | When |
 | --- | --- | --- |
-| 403 | `csrf_failed` | State-changing request without `X-Requested-With: commerce-dash` (contract open question 3). |
+| 403 | `csrf_failed` | State-changing request without `X-Requested-With: aura-economics` (contract open question 3). |
 | 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
 | 405 | `method_not_allowed` | Wrong method for a known path. |
 | 500 | `internal_error` | Unexpected failure. Details are logged, never returned. |

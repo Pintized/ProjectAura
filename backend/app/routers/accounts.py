@@ -18,7 +18,7 @@ from app.security import decrypt_secret, encrypt_secret
 from app.services.plaid_client import PlaidError, PlaidGateway, get_plaid
 from app.services.sync import apply_snapshot, fetch_snapshot, followup_refresh, refresh_user
 
-log = logging.getLogger("commerce_dash.accounts")
+log = logging.getLogger("aura_economics.accounts")
 router = APIRouter(tags=["accounts"])
 
 _UNAVAILABLE = "We couldn't reach the bank-data provider. Please try again in a few minutes."
@@ -104,7 +104,7 @@ def exchange_public_token(
         db.flush()
         accounts = apply_snapshot(db, item, snapshot, utcnow())
         if not accounts:
-            raise ApiError(400, "no_supported_accounts", f"{name} has no accounts Commerce Dash can show yet.")
+            raise ApiError(400, "no_supported_accounts", f"{name} has no accounts Aura Economics can show yet.")
         db.commit()
     except PlaidError:
         db.rollback()

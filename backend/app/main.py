@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Commerce Dash API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Aura Economics API", version="1.0.0", lifespan=lifespan)
 
     # Middleware added last runs first, so CORS wraps the CSRF check and its 403 still carries CORS headers.
     app.add_middleware(CsrfHeaderMiddleware)

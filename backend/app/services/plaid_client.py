@@ -15,7 +15,7 @@ import httpx
 
 from app.config import Settings, get_settings
 
-log = logging.getLogger("commerce_dash.plaid")
+log = logging.getLogger("aura_economics.plaid")
 
 BASE_URLS = {
     "sandbox": "https://sandbox.plaid.com",
@@ -140,7 +140,7 @@ class PlaidHttpClient:
 
     def create_link_token(self, user_id: str) -> tuple[str, datetime]:
         body = {
-            "client_name": "Commerce Dash",
+            "client_name": "Aura Economics",
             "language": "en",
             "country_codes": ["US"],
             "user": {"client_user_id": user_id},

@@ -18,7 +18,7 @@ from app.services.finance import BudgetFigures, days_left_in_month, month_of
 from app.services.grounding import AI_DISCLAIMER, SYSTEM_RULES, money, ungrounded_amounts
 from app.services.llm import LLMGateway, LLMUnavailable
 
-log = logging.getLogger("commerce_dash.tips")
+log = logging.getLogger("aura_economics.tips")
 
 CATEGORY_LABEL = {
     "housing": "housing", "groceries": "groceries", "dining": "dining out", "transportation": "transportation",

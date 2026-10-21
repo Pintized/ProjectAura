@@ -19,7 +19,7 @@ NO_ACCOUNTS_REPLY = (
 )
 
 _STYLE = (
-    " You are the assistant inside Commerce Dash. Answer the user's question about their own finances using only the context below. "
+    " You are the assistant inside Aura Economics. Answer the user's question about their own finances using only the context below. "
     "Be concise (about 150 words at most). If the context doesn't contain what is needed, say so plainly instead of guessing. "
     "Use their first name only to greet them. Context about the user (masked and aggregated):\nCONTEXT: "
 )

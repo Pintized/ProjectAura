@@ -22,7 +22,7 @@ from app.security import decrypt_secret
 from app.services.categorize import map_account_type, map_asset_class, map_category
 from app.services.plaid_client import PlaidError, PlaidGateway, RawAccount, RawHolding, RawTransaction, TransactionDelta
 
-log = logging.getLogger("commerce_dash.sync")
+log = logging.getLogger("aura_economics.sync")
 
 
 def to_cents(amount: Decimal) -> int:

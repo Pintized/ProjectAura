@@ -17,7 +17,7 @@ from app.security import ConfigError, decrypt_secret
 from app.services.plaid_client import PlaidError, PlaidGateway, get_plaid
 from app.services.users import get_preferences
 
-log = logging.getLogger("commerce_dash.profile")
+log = logging.getLogger("aura_economics.profile")
 router = APIRouter(tags=["profile"])
 
 

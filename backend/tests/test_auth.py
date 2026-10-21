@@ -34,7 +34,7 @@ def test_session_cookie_is_secure_by_default(monkeypatch, app):
     get_settings.cache_clear()
     from fastapi.testclient import TestClient
 
-    c = TestClient(app, base_url="https://localhost", headers={"X-Requested-With": "commerce-dash"})
+    c = TestClient(app, base_url="https://localhost", headers={"X-Requested-With": "aura-economics"})
     r = register(c)
     assert "secure" in r.headers["set-cookie"].lower()
 
@@ -47,7 +47,7 @@ def test_register_creates_default_preferences_and_hashes_password(client, db_ses
     prefs = db_session.get(Preference, user.id)
     assert (prefs.budget_alerts_enabled, prefs.ai_uses_profile, prefs.refresh_cadence) == (True, True, "daily")
     # only a hash of the cookie value is stored as the session id
-    token = client.cookies.get("cd_session")
+    token = client.cookies.get("ae_session")
     assert db_session.scalar(select(Session.id)) != token
 
 
@@ -88,7 +88,7 @@ def test_login_is_case_insensitive_and_starts_a_new_session(client, app):
     r = other.post(f"{API}/auth/login", json={"email": "JORDAN@example.com", "password": PASSWORD})
     assert r.status_code == 200
     assert other.get(f"{API}/auth/me").status_code == 200
-    assert other.cookies.get("cd_session") != client.cookies.get("cd_session")
+    assert other.cookies.get("ae_session") != client.cookies.get("ae_session")
 
 
 def test_logout_ends_session_and_is_safe_without_one(client, app):
@@ -101,10 +101,10 @@ def test_logout_ends_session_and_is_safe_without_one(client, app):
 
 def test_logout_invalidates_the_token_server_side(client, app):
     register(client)
-    token = client.cookies.get("cd_session")
+    token = client.cookies.get("ae_session")
     client.post(f"{API}/auth/logout")
     replay = new_client(app)
-    replay.cookies.set("cd_session", token)
+    replay.cookies.set("ae_session", token)
     assert replay.get(f"{API}/auth/me").status_code == 401
 
 

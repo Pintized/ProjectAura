@@ -34,7 +34,7 @@ STOCK_RANGE = {"conservative": (0.3, 0.5), "moderate": (0.5, 0.7), "aggressive":
 GOAL_AREA = {"emergency_fund": "savings", "pay_off_debt": "debt", "reduce_spending": "spending", "invest_more": "investing"}
 
 _PROMISES = re.compile(
-    r"\b(commerce dash|we|i)\s+(will|can|'ll|shall|are going to)\s+(automatically\s+)?(transfer|move|buy|sell|trade|invest|pay|send|deposit|withdraw)\b",
+    r"\b(aura economics|we|i)\s+(will|can|'ll|shall|are going to)\s+(automatically\s+)?(transfer|move|buy|sell|trade|invest|pay|send|deposit|withdraw)\b",
     re.IGNORECASE,
 )
 
@@ -145,7 +145,7 @@ def build_skeleton(db: DbSession, user: User, prefs: Preference, now: datetime) 
             "area": "savings", "title": f"Build a {months}-month emergency fund",
             "detail": f"Setting aside about {money(contribution)} a month would grow savings from {money(savings_balance)} to {money(target)} "
                       f"by around {_month_year(target_date)}, if your income and spending stay similar. You can schedule this as an automatic "
-                      "transfer at your bank. Commerce Dash is read-only and won't move money.",
+                      "transfer at your bank. Aura Economics is read-only and won't move money.",
         })  # fmt: skip
     if adj_current > 0:
         steps.append({
@@ -252,7 +252,7 @@ def _check_text(text: str, allowed: set[int], what: str) -> str:
     if not text:
         raise ValueError(f"{what} is empty")
     if _PROMISES.search(text):
-        raise ValueError(f"{what} implies Commerce Dash moves money")
+        raise ValueError(f"{what} implies Aura Economics moves money")
     bad = ungrounded_amounts(text, allowed)
     if bad:
         raise ValueError(f"{what} states figures that are not in the data: {sorted(bad)}")
