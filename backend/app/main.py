@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.db import Base, get_engine, missing_columns
 from app.errors import install_error_handlers
-from app.middleware import CsrfHeaderMiddleware
+from app.middleware import CatchUnexpectedErrorsMiddleware, CsrfHeaderMiddleware, RequestBodyGuardMiddleware
 from app.routers import accounts, assistant, auth, budgets, insights, profile, summary, transactions
 
 API_PREFIX = "/api/v1"
@@ -33,7 +33,10 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Aura Economics API", version="1.0.0", lifespan=lifespan)
 
-    # Middleware added last runs first, so CORS wraps the CSRF check and its 403 still carries CORS headers.
+    # Middleware added last runs first: CORS -> CSRF -> body guard -> error catcher -> routes. So every error,
+    # including a CSRF 403, a 413/415 and an unexpected 500, carries CORS headers and the browser can read it.
+    app.add_middleware(CatchUnexpectedErrorsMiddleware)
+    app.add_middleware(RequestBodyGuardMiddleware)
     app.add_middleware(CsrfHeaderMiddleware)
     app.add_middleware(
         CORSMiddleware,
