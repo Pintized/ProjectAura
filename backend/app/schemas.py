@@ -4,7 +4,8 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, StrictInt, StringConstraints, field_validator
+from email_validator import EmailNotValidError, validate_email
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 CategoryId = Literal[
@@ -35,13 +36,81 @@ class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
+class CamelInput(CamelModel):
+    """Request bodies (contract section 1.2): camelCase keys only, and unknown keys are refused with fieldErrors.<key>.
+    Fields where coercion would matter use StrictInt / StrictBool, so "true" is not a boolean and 12.5 is not cents."""
+
+    model_config = ConfigDict(populate_by_name=False, validate_by_name=False, validate_by_alias=True, extra="forbid")
+
+
+# The pattern zod v4's z.email() uses (frontend/node_modules/zod/v4/core/regexes.js). Every stored email must pass it,
+# or the frontend's UserSchema would reject the account's own /auth/me response.
+_FRONTEND_EMAIL = re.compile(
+    r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$"
+)
+_EMAIL_MESSAGE = "Enter a valid email address"
+MAX_LOGIN_PASSWORD_LENGTH = 1024  # longer can't be anyone's password (register allows 128); refused without hashing
+
+
+def normalize_email(value: str) -> str:
+    """A valid address as ASCII (an internationalized domain becomes punycode), lowercased. No DNS lookups."""
+    try:
+        info = validate_email(value, check_deliverability=False, allow_smtputf8=False)
+    except EmailNotValidError:
+        raise ValueError(_EMAIL_MESSAGE) from None
+    email = (info.ascii_email or "").lower()
+    if not _FRONTEND_EMAIL.fullmatch(email):
+        raise ValueError(_EMAIL_MESSAGE)
+    return email
+
+
+def normalize_login_email(value: str) -> str:
+    """Sign-in only has to find an account. An address register would refuse matches nobody, so it gets the usual
+    401 invalid_credentials instead of a 422 the sign-in page has no field for."""
+    try:
+        return normalize_email(value)
+    except ValueError:
+        return value.strip().lower()
+
+
+def is_encodable(value: str) -> bool:
+    """False for strings with lone surrogates, which JSON allows but UTF-8 (and so hashing and storage) does not."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _display_name(value: str) -> str:
+    """The frontend form's rule and wording."""
+    value = value.strip()
+    if not value:
+        raise ValueError("Enter your name")
+    if len(value) > 60:
+        raise ValueError("Use 60 characters or fewer")
+    if not is_encodable(value):
+        raise ValueError("Use letters, numbers, spaces and symbols only")
+    return value
+
+
 # ---------------------------------------------------------------- auth & profile
 
 
-class RegisterInput(CamelModel):
-    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-    email: EmailStr
+class RegisterInput(CamelInput):
+    display_name: str
+    email: str
     password: str
+
+    @field_validator("display_name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        return _display_name(value)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return normalize_email(value)
 
     @field_validator("password")
     @classmethod
@@ -53,18 +122,36 @@ class RegisterInput(CamelModel):
             raise ValueError("Use at most 128 characters")
         if not re.search(r"[A-Za-z]", value):
             raise ValueError("Include at least one letter")
-        if not re.search(r"\d", value):
+        if not re.search(r"[0-9]", value):  # ASCII digits, as the frontend's /\d/ means
             raise ValueError("Include at least one number")
         if re.search(r"[\x00-\x1f\x7f]", value):
             raise ValueError("Password can't contain control characters")
+        if not is_encodable(value):
+            raise ValueError("Use letters, numbers, spaces and symbols only")
         return value
 
 
-class LoginInput(CamelModel):
-    email: EmailStr
-    password: Annotated[str, Field(min_length=1, max_length=1024)]
+class LoginInput(CamelInput):
+    # Deliberately lenient: an address register would refuse or an over-long password is a 401, never a 422
+    # (contract section 3.1). The route normalizes the email with normalize_login_email.
+    email: str  # plain str on purpose: a constrained str would 422 on input that isn't valid Unicode
+    password: str
     # Extension to the contract: only needed by users who turned on two-step sign-in.
     mfa_code: Annotated[str, Field(max_length=16)] | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email_given(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError(_EMAIL_MESSAGE)
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def _password_given(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Enter your password")
+        return value
 
 
 class MfaEnrollOut(CamelModel):
@@ -72,16 +159,31 @@ class MfaEnrollOut(CamelModel):
     otpauth_url: str  # shown as a QR code by the client
 
 
-class MfaVerifyInput(CamelModel):
+class MfaVerifyInput(CamelInput):
     code: Annotated[str, Field(min_length=1, max_length=16)]
 
 
-class UpdateProfileInput(CamelModel):
-    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
+MAX_MONTHLY_INCOME_CENTS = 100_000_000  # $1,000,000 a month; the frontend's cap (features/profile/profileOptions.ts)
+
+
+class UpdateProfileInput(CamelInput):
+    display_name: str | None = None
     risk_tolerance: RiskTolerance | None = None
     goals: Annotated[list[GoalId], Field(max_length=8)] | None = None
     monthly_income_cents: Annotated[StrictInt, Field(ge=0)] | None = None
     onboarding_complete: StrictBool | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def _name(cls, value):
+        return None if value is None else _display_name(value)
+
+    @field_validator("monthly_income_cents")
+    @classmethod
+    def _income_cap(cls, value):
+        if value is not None and value > MAX_MONTHLY_INCOME_CENTS:
+            raise ValueError("That looks too high for one month. Check for extra zeros.")
+        return value
 
     @field_validator("goals")
     @classmethod
@@ -106,7 +208,7 @@ class PreferencesOut(CamelModel):
     refresh_cadence: Literal["daily", "manual"]
 
 
-class UpdatePreferencesInput(CamelModel):
+class UpdatePreferencesInput(CamelInput):
     budget_alerts_enabled: StrictBool | None = None
     ai_uses_profile: StrictBool | None = None
     refresh_cadence: Literal["daily", "manual"] | None = None
@@ -139,7 +241,7 @@ class LinkTokenOut(CamelModel):
     environment: Literal["sandbox", "development", "production"]
 
 
-class ExchangeInput(CamelModel):
+class ExchangeInput(CamelInput):
     public_token: Annotated[str, Field(min_length=1, max_length=500)]
     institution_id: Annotated[str, Field(min_length=1, max_length=100)]
     institution_name: Annotated[str, Field(min_length=1, max_length=200)]
@@ -176,7 +278,7 @@ class TransactionPage(CamelModel):
     total: int
 
 
-class UpdateTransactionInput(CamelModel):
+class UpdateTransactionInput(CamelInput):
     category: CategoryId
 
 
@@ -275,7 +377,7 @@ class BudgetList(CamelModel):
 LimitCents = Annotated[StrictInt, Field(gt=0, le=10**12)]
 
 
-class CreateBudgetInput(CamelModel):
+class CreateBudgetInput(CamelInput):
     category: SpendingCategoryId
     limit_cents: LimitCents
 
@@ -285,7 +387,7 @@ class CreateBudgetInput(CamelModel):
         return _limit_check(value)
 
 
-class UpdateBudgetInput(CamelModel):
+class UpdateBudgetInput(CamelInput):
     limit_cents: LimitCents
 
     @field_validator("limit_cents", mode="before")
@@ -377,7 +479,7 @@ class ChatHistory(CamelModel):
     items: list[ChatMessageOut]
 
 
-class SendMessageInput(CamelModel):
+class SendMessageInput(CamelInput):
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 

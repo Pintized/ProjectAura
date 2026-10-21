@@ -57,8 +57,10 @@ def test_profile_validation_errors_name_the_camel_case_field(client, user):
 
 def test_cannot_change_email_or_id_through_profile(client, user):
     r = client.patch(f"{API}/me", json={"email": "evil@example.com", "id": "usr_other", "passwordHash": "x"})
-    assert r.status_code == 200
-    assert r.json()["email"] == user["email"] and r.json()["id"] == user["id"]
+    assert r.status_code == 422  # unknown keys are refused (contract section 1.2), not silently ignored
+    assert set(r.json()["error"]["fieldErrors"]) == {"email", "id", "passwordHash"}
+    me = client.get(f"{API}/auth/me").json()
+    assert me["email"] == user["email"] and me["id"] == user["id"]
 
 
 def test_preferences_defaults_and_partial_update(client, user):

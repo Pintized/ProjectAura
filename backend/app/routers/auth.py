@@ -16,7 +16,16 @@ from app.deps import clear_session_cookie, current_user, end_other_sessions, end
 from app.errors import ApiError, too_many_attempts
 from app.models import Preference, User
 from app.ratelimit import client_ip, limiter
-from app.schemas import LoginInput, MfaEnrollOut, MfaVerifyInput, RegisterInput, UserOut
+from app.schemas import (
+    MAX_LOGIN_PASSWORD_LENGTH,
+    LoginInput,
+    MfaEnrollOut,
+    MfaVerifyInput,
+    RegisterInput,
+    UserOut,
+    is_encodable,
+    normalize_login_email,
+)
 from app.security import ConfigError, burn_password_check, decrypt_secret, encrypt_secret, hash_password, verify_password
 from app.services.mfa import match_totp_step, new_totp_secret, otpauth_url
 
@@ -42,7 +51,7 @@ def register(
         raise too_many_attempts(wait)
     limiter.hit(ip_key, settings.register_window_seconds)
 
-    email = str(body.email).lower()
+    email = body.email  # already normalized: ASCII, punycode domain, lowercased
     if db.scalar(select(User.id).where(User.email == email)):
         raise ApiError(409, "email_taken", _EMAIL_TAKEN, {"email": [_EMAIL_TAKEN]})
     user = User(email=email, display_name=body.display_name, password_hash=hash_password(body.password))
@@ -67,7 +76,7 @@ def login(
     db: DbSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    email = str(body.email).lower()
+    email = normalize_login_email(body.email)
     # Wrong passwords are throttled per (IP, email) and per IP. The counters depend only on attempts, not on
     # whether the email exists, so the throttle reveals nothing about which accounts are registered.
     ip = client_ip(request)
@@ -80,10 +89,12 @@ def login(
         raise too_many_attempts(wait)
 
     user = db.scalar(select(User).where(User.email == email))
-    # One message and similar timing for an unknown email and a wrong password, so accounts can't be discovered.
-    if user is None:
+    # A password no account can have (over-long, or not valid Unicode) is refused without hashing it. Otherwise one
+    # message and similar timing for an unknown email and a wrong password, so accounts can't be discovered.
+    usable = len(body.password) <= MAX_LOGIN_PASSWORD_LENGTH and is_encodable(body.password)
+    if usable and user is None:
         burn_password_check(body.password)
-    if user is None or not verify_password(body.password, user.password_hash):
+    if not usable or user is None or not verify_password(body.password, user.password_hash):
         limiter.hit(pair_key, window)
         limiter.hit(ip_key, window)
         raise ApiError(401, "invalid_credentials", "Email or password is incorrect.")
