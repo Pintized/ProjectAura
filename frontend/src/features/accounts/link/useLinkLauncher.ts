@@ -1,7 +1,6 @@
 import { createElement, lazy, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { IS_MOCK } from '@/api/config'
 import type { Account } from '@/api/schemas'
-import { PlaidLinkUnavailable } from './PlaidLinkUnavailable'
 
 /**
  * Mock mode only, and loaded on demand: a static import would put the mock institutions and the
@@ -9,6 +8,9 @@ import { PlaidLinkUnavailable } from './PlaidLinkUnavailable'
  * the import there (see main.tsx).
  */
 const SandboxLinkDialog = import.meta.env.VITE_API_MODE !== 'http' && IS_MOCK ? lazy(() => import('./SandboxLinkDialog').then((m) => ({ default: m.SandboxLinkDialog }))) : null
+
+/** Real Plaid Link, for the real backend. Also loaded on demand, so the Plaid library stays out of the main bundle. */
+const PlaidLinkDialog = IS_MOCK ? null : lazy(() => import('./PlaidLinkDialog').then((m) => ({ default: m.PlaidLinkDialog })))
 
 export interface LinkLauncher {
   /** Start linking an institution (UC-DASH-01 step 1). */
@@ -28,8 +30,8 @@ export interface LinkLauncherOptions {
 
 /**
  * The seam between "Link institution" buttons and whatever performs the link. In mock mode it
- * is the simulated Plaid Sandbox dialog; against the real backend it is Plaid Link (see the TODO
- * in PlaidLinkUnavailable). Pages only depend on `open()` and `element`, so swapping the
+ * is the simulated Plaid Sandbox dialog; against the real backend it is the real Plaid Link
+ * (PlaidLinkDialog). Pages only depend on `open()` and `element`, so swapping the
  * implementation never touches them.
  */
 export function useLinkLauncher({ onLinked, fallbackFocusRef }: LinkLauncherOptions = {}): LinkLauncher {
@@ -60,9 +62,8 @@ export function useLinkLauncher({ onLinked, fallbackFocusRef }: LinkLauncherOpti
 
   let element: ReactNode = null
   if (session.id > 0) {
-    element = SandboxLinkDialog
-      ? createElement(Suspense, { key: session.id, fallback: null }, createElement(SandboxLinkDialog, { open: session.open, onOpenChange, onLinked }))
-      : createElement(PlaidLinkUnavailable, { key: session.id, open: session.open, onOpenChange })
+    const Dialog = SandboxLinkDialog ?? PlaidLinkDialog
+    element = Dialog ? createElement(Suspense, { key: session.id, fallback: null }, createElement(Dialog, { open: session.open, onOpenChange, onLinked })) : null
   }
   return { open, element }
 }

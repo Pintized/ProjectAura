@@ -1,0 +1,74 @@
+"""Shared request dependencies: the signed-in user and session-cookie helpers."""
+
+from datetime import timedelta
+
+from fastapi import Depends, Request, Response
+from sqlalchemy.orm import Session as DbSession
+
+from app.config import Settings, get_settings
+from app.db import get_db, utcnow
+from app.errors import unauthorized
+from app.models import Session, User
+from app.security import new_session_token, session_id_for
+
+# Only touch last_seen_at when it is at least this old, so reads don't turn into writes.
+_TOUCH_AFTER = timedelta(minutes=5)
+
+
+def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
+    response.set_cookie(
+        settings.cookie_name,
+        token,
+        max_age=settings.session_max_days * 86400,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(settings.cookie_name, path="/", httponly=True, secure=settings.cookie_secure, samesite="lax")
+
+
+def start_session(db: DbSession, response: Response, user: User, settings: Settings) -> None:
+    """Create a fresh session (a new token on every sign-in, so a stale or planted one can't be reused)."""
+    token = new_session_token()
+    now = utcnow()
+    db.add(Session(id=session_id_for(token), user_id=user.id, created_at=now, last_seen_at=now,
+                   expires_at=now + timedelta(days=settings.session_max_days)))  # fmt: skip
+    set_session_cookie(response, token, settings)
+
+
+def end_session(db: DbSession, request: Request, settings: Settings) -> None:
+    token = request.cookies.get(settings.cookie_name)
+    if token:
+        row = db.get(Session, session_id_for(token))
+        if row:
+            db.delete(row)
+
+
+def current_user(
+    request: Request,
+    db: DbSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    token = request.cookies.get(settings.cookie_name)
+    if not token:
+        raise unauthorized()
+    row = db.get(Session, session_id_for(token))
+    if row is None:
+        raise unauthorized()
+    now = utcnow()
+    idle_limit = row.last_seen_at + timedelta(hours=settings.session_idle_hours)
+    if row.expires_at <= now or idle_limit <= now:
+        db.delete(row)
+        db.commit()
+        raise unauthorized()
+    user = db.get(User, row.user_id)
+    if user is None:
+        raise unauthorized()
+    if now - row.last_seen_at >= _TOUCH_AFTER:
+        row.last_seen_at = now
+        db.commit()
+    return user

@@ -1,0 +1,136 @@
+# Commerce Dash API
+
+FastAPI service for Commerce Dash, mounted under `/api/v1`. It implements the contract in
+[`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md): camelCase JSON, money as integer cents,
+the `{ "error": { code, message, fieldErrors } }` envelope, httpOnly session cookies, CSRF header checks, and CORS with credentials.
+
+What was built and how it was verified is recorded in [`docs/TASKS.md`](docs/TASKS.md).
+
+## Quick start (Windows PowerShell)
+
+```powershell
+cd backend
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env          # then edit .env (see Configuration)
+uvicorn app.main:app --reload   # http://localhost:8000  (interactive docs at /docs)
+```
+
+Run the frontend against it from `frontend/`:
+
+```powershell
+npm run dev:http                # uses VITE_API_BASE_URL=http://localhost:8000/api/v1
+```
+
+Use `localhost` for both the API and the frontend. Mixing `localhost` and `127.0.0.1` makes them different sites, so the
+`SameSite=Lax` session cookie is never sent and every call returns 401.
+
+## Configuration
+
+Settings come from environment variables or `backend/.env` (see [`.env.example`](.env.example)).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_ENV` | `development` | `production` refuses to start without `TOKEN_ENCRYPTION_KEY` and with `COOKIE_SECURE=false`. |
+| `DATABASE_URL` | `sqlite:///./commerce_dash.db` | Any SQLAlchemy URL. Tables are created at startup. |
+| `CORS_ORIGINS` | `http://localhost:5173` | Exact origins, comma separated. A wildcard is refused at startup (it cannot be combined with credentials). |
+| `COOKIE_SECURE` | `true` | Sets the `Secure` flag on the session cookie. Browsers accept it on `http://localhost`. |
+| `SESSION_IDLE_HOURS` / `SESSION_MAX_DAYS` | `24` / `14` | Inactivity timeout and absolute session lifetime. |
+| `TOKEN_ENCRYPTION_KEY` | none | Encrypts bank access tokens at rest. Required to link a bank. Comma-separate several keys to rotate (first encrypts, all decrypt). |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` | none, `sandbox` | Plaid credentials. Without them, linking returns `503 aggregator_unavailable`. |
+| `PLAID_PRODUCTS`, `PLAID_OPTIONAL_PRODUCTS` | `transactions`, `investments` | Products requested in the link token. |
+| `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
+| `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS` | none, `claude-sonnet-5-5`, `12` | Text-generation provider for the plan, budget tips and assistant. Without a key those return `503 llm_unavailable`; everything else works. |
+
+Generate an encryption key:
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+## Linking a bank (Plaid)
+
+1. The browser calls `POST /link/token`, opens Plaid Link with that token, and receives a `public_token`.
+2. It sends `publicToken`, `institutionId` and `institutionName` to `POST /link/exchange`.
+3. The server exchanges the token, stores the access token **encrypted** (never returned, never logged), and imports accounts, transactions and holdings.
+
+The frontend opens the real Plaid Link (`frontend/src/features/accounts/link/PlaidLinkDialog.tsx`); in Plaid's sandbox sign in with `user_good` / `pass_good`.
+To exercise the exchange without the popup, create a sandbox public token directly and post it with the CSRF header:
+
+```powershell
+$p = Invoke-RestMethod https://sandbox.plaid.com/sandbox/public_token/create -Method Post -ContentType 'application/json' `
+  -Body (@{ client_id=$env:PLAID_CLIENT_ID; secret=$env:PLAID_SECRET; institution_id='ins_109508'; initial_products=@('transactions') } | ConvertTo-Json)
+# then, signed in (cookie jar), POST /api/v1/link/exchange with
+# { "publicToken": "<p.public_token>", "institutionId": "ins_109508", "institutionName": "First Platypus Bank" }
+```
+
+Imports follow these rules: amounts are converted to integer cents and the sign is flipped (our negative = money out); Plaid's
+categories map onto the 13 app categories; credit-card payment lines that Plaid labels as a generic loan payment (for example "AUTOMATIC PAYMENT - THANK YOU") count as transfers, not spending; a category the user set by hand is never overwritten by a later sync; accounts without a
+usable 2-4 character mask, loan accounts and non-USD accounts are skipped.
+
+## Scheduled refresh
+
+Users with `refreshCadence: "daily"` are refreshed by a job; run it from a scheduler (Task Scheduler or cron) once a day:
+
+```powershell
+python -m app.jobs refresh
+```
+
+## Tests and checks
+
+```powershell
+pytest                                        # 182 tests, no network, no keys needed
+python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
+node --experimental-strip-types contract/check.mts   # terminal 2: validates every response with the frontend's zod schemas
+```
+
+The contract check imports `frontend/src/api/schemas.ts` directly, so it fails in exactly the places the browser would report
+`contract_mismatch`. It needs Node 22.18 or newer and the frontend's `npm install`.
+
+## Layout
+
+```
+app/
+  main.py            app factory, CORS, CSRF middleware, router wiring
+  config.py          settings and startup safety checks
+  db.py, models.py   engine, UTC datetime type, tables
+  schemas.py         camelCase request/response models
+  errors.py          error envelope and handlers
+  security.py        argon2id hashing, session token hashing, token encryption
+  deps.py            current user, session cookie helpers
+  middleware.py      CSRF header check
+  jobs.py            scheduled refresh
+  routers/           auth, profile, accounts, transactions, summary, budgets, insights, assistant
+  services/
+    plaid_client.py  Plaid REST access -> plain records
+    sync.py          import and refresh (fetch first, then write)
+    categorize.py    Plaid category / account / asset-class mapping
+    finance.py       summary, investments, budget calculations
+    context.py       the masked, aggregated data the generator may see
+    plan.py          financial plan (server-computed numbers + generated wording)
+    assistant.py     chat answers
+    budget_tips.py   tips for budgets at 95%+
+    grounding.py     shared rules, figure checking
+    llm.py           text-generation gateway
+tests/               pytest suite and test doubles
+contract/check.mts   live contract check
+```
+
+## Behaviour worth knowing
+
+- **Dates:** "today", months and ranges use the current UTC date everywhere.
+- **Sessions:** the cookie holds a random token; only its SHA-256 is stored. Sign-in always issues a new session. Sessions end after 24 hours idle or 14 days total.
+- **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
+- **Failures keep data:** a failed refresh marks accounts `stale` and keeps balances, transactions and timestamps. A failed plan keeps the previous plan. A failed chat saves neither message. Budgets never fail because of the generator.
+- **What the generator sees:** only the masked, aggregated summary built in `services/context.py` (contract section 6.1). Account names, masks, institution names, ids, email, surname and bank credentials are never included; profile answers are included only while `aiUsesProfile` is on.
+- **Generated text is checked:** dollar figures must come from the supplied data, and text that promises Commerce Dash will move money is rejected. Plan wording is retried once, then the request fails with `503 llm_unavailable`.
+
+## Error codes beyond the contract table
+
+| Status | Code | When |
+| --- | --- | --- |
+| 403 | `csrf_failed` | State-changing request without `X-Requested-With: commerce-dash` (contract open question 3). |
+| 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
+| 405 | `method_not_allowed` | Wrong method for a known path. |
+| 500 | `internal_error` | Unexpected failure. Details are logged, never returned. |

@@ -113,7 +113,7 @@ The frontend sends **`X-Requested-With: commerce-dash`** on every request. The b
 
 Why this works: an HTML form on another site can't set custom headers. A cross-origin `fetch` that sets one triggers a CORS preflight, which the backend's CORS policy refuses for unknown origins. Combined with `SameSite=Lax` cookies, that blocks cross-site request forgery.
 
-Reject with `403` and the standard error envelope. The mock does not simulate this check, so no error code has been fixed yet. Pick one (for example `csrf_failed`) and add it to [the error table](#19-error-envelope-and-error-codes).
+Reject with `403` and the standard error envelope, using the code `csrf_failed`. The mock does not simulate this check. The check runs before authentication, so a request missing the header gets `403` even when signed out.
 
 ### 1.8 CORS (http mode)
 
@@ -202,7 +202,9 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | Status | `code` | Endpoint(s) | When |
 | --- | --- | --- | --- |
 | 400 | `invalid_public_token` | `POST /link/exchange` | The Plaid public token is invalid or expired. (The mock accepts only tokens that start with `public-sandbox-`.) |
-| 400 | `unknown_institution` | `POST /link/exchange` | `institutionId` isn't a supported institution. |
+| 400 | `unknown_institution` | `POST /link/exchange` | `institutionId` isn't a supported institution. The real backend accepts Plaid institution ids (`ins_…`). |
+| 400 | `no_supported_accounts` | `POST /link/exchange` | The institution linked, but none of its accounts can be shown (for example none has a usable mask). Nothing is stored. Backend only; the mock never sends it. |
+| 403 | `csrf_failed` | Every `POST`, `PATCH`, `PUT`, `DELETE` | Missing or wrong `X-Requested-With` header ([§1.7](#17-csrf-mitigation)). Backend only. |
 | 401 | `unauthorized` | Every endpoint marked **Auth: yes** | No valid session. Mock message: "Please sign in to continue." |
 | 401 | `invalid_credentials` | `POST /auth/login` | Unknown email **or** wrong password. Use the same message for both, so accounts can't be discovered. |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
@@ -369,7 +371,7 @@ Frontend                         Commerce Dash API                      Plaid
 - The backend stores Plaid's **`access_token` server-side, encrypted at rest, and never returns it** in any response or log.
 - Only `publicToken`, `institutionId`, and `institutionName` travel from the browser to our API.
 - Suggested Plaid calls (backend implementation detail, not part of this contract): `/link/token/create`, `/item/public_token/exchange`, `/accounts/get`, `/transactions/sync`, `/investments/holdings/get`.
-- **Frontend status:** in mock mode, a simulated "Plaid Sandbox" dialog walks through these same steps. In http mode, the "Link institution" button currently shows a "coming soon" dialog. Real Plaid Link will be wired in once `POST /link/token` is live; the plan is the TODO in [`src/features/accounts/link/PlaidLinkUnavailable.tsx`](../src/features/accounts/link/PlaidLinkUnavailable.tsx).
+- **Frontend status:** in mock mode, a simulated "Plaid Sandbox" dialog walks through these same steps. In http mode, the "Link institution" button opens the real Plaid Link ([`src/features/accounts/link/PlaidLinkDialog.tsx`](../src/features/accounts/link/PlaidLinkDialog.tsx)): it calls `POST /link/token`, opens Plaid's window, and sends the resulting `public_token` plus the institution's id and name to `POST /link/exchange`. Plaid Link leaves with an error, or the exchange fails, show an error with Try again, and nothing is linked.
 
 #### `GET /accounts`
 
@@ -942,8 +944,8 @@ These came up while writing this document. None of them blocks starting work, bu
 
 1. **Plaid masks.** *Partly resolved 2026-10-07:* the schema now accepts 2–4 **alphanumeric** characters, matching what Plaid sends. Plaid's `mask` can still be `null`. The backend should decide how to handle that (e.g. omit the account, or send a placeholder such as `"••"` after agreeing a schema change with the frontend).
 2. **`status: "error"` (relink needed)** is in the contract, but the mock never produces it and there is no relink endpoint yet. Plaid's "update mode" would need a link token for an existing item. The frontend already handles `error` with a page-level "A connection needs attention" alert on the Dashboard, Budgets, Accounts, and Transactions pages. Until a relink endpoint exists, the way to relink is to unlink the institution and link it again.
-3. **CSRF rejection code.** [§1.7](#17-csrf-mitigation) needs a fixed `code` for the 403.
-4. **Which "today"?** The mock uses the browser's local date for ranges, months, and "current month". The backend should choose one rule (UTC, or the user's time zone) and apply it everywhere.
+3. **CSRF rejection code.** *Resolved:* `csrf_failed` with status 403 ([§1.7](#17-csrf-mitigation)).
+4. **Which "today"?** *Resolved for the backend:* the current UTC date is used for ranges, months, and "current month". The mock still uses the browser's local date, so around midnight the two can differ by a day.
 5. **AI context vs. what users are told.** *Resolved 2026-10-07:* §6.1 now has a "merchant names" row (the largest recent purchases and the subscriptions the mock's chat answers use), and the Settings page lists every §6.1 row. Keep the two in sync.
 6. **Unlinking an institution.** The API removes one account at a time. When a user removes the last account of an institution, the backend should probably also remove the Plaid item and delete its access token.
 7. **Not in this contract yet:** password reset and MFA (Scope FR18), the audit log (Scope NFR7, backend-only), and the scheduled daily refresh behind `refreshCadence` (backend job). The client never retries a refresh on its own. The stale-data banner promises a later check only when `refreshCadence` is `daily`; for `manual` it asks the user to press Try again. Plan export (Scope FR13) is handled in the browser through print / save as PDF.

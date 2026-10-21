@@ -1,0 +1,70 @@
+"""Settings, read from the environment (or a local .env file)."""
+
+from functools import lru_cache
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from typing import Annotated
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "development"
+    database_url: str = "sqlite:///./commerce_dash.db"
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
+
+    cookie_secure: bool = True
+    cookie_name: str = "cd_session"
+    session_idle_hours: int = 24
+    session_max_days: int = 14
+
+    token_encryption_key: str | None = None
+
+    plaid_client_id: str | None = None
+    plaid_secret: str | None = None
+    plaid_env: str = "sandbox"
+    plaid_products: Annotated[list[str], NoDecode] = ["transactions"]
+    plaid_optional_products: Annotated[list[str], NoDecode] = ["investments"]
+    plaid_timeout_seconds: float = 15
+    # Seconds to wait before the extra refresh that picks up history Plaid delivers after linking. Negative disables it.
+    post_link_refresh_delay_seconds: float = 15
+
+    anthropic_api_key: str | None = None
+    llm_model: str = "claude-sonnet-5-5"
+    llm_timeout_seconds: float = 12
+
+    @field_validator("cors_origins", "plaid_products", "plaid_optional_products", mode="before")
+    @classmethod
+    def _split_csv(cls, value):
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", mode="after")
+    @classmethod
+    def _blank_is_none(cls, value):
+        return value or None
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() == "production"
+
+    @property
+    def plaid_configured(self) -> bool:
+        return bool(self.plaid_client_id and self.plaid_secret)
+
+    def validate_for_startup(self) -> None:
+        """Refuse to run a process that would send credentials to every origin or store secrets unsafely."""
+        if "*" in self.cors_origins:
+            raise RuntimeError("CORS_ORIGINS must list exact origins; a wildcard cannot be combined with credentials.")
+        if self.is_production:
+            if not self.cookie_secure:
+                raise RuntimeError("COOKIE_SECURE must be true in production.")
+            if not self.token_encryption_key:
+                raise RuntimeError("TOKEN_ENCRYPTION_KEY is required in production.")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
