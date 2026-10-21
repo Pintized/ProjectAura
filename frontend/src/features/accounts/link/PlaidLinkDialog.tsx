@@ -47,7 +47,8 @@ export function PlaidLinkDialog({ open, onOpenChange, onLinked }: PlaidLinkDialo
   const { mutate: createLinkToken, reset: resetLinkToken } = linkToken
   const { mutate: exchangePublicToken, reset: resetExchange } = exchange
   const started = useRef(false)
-  const opened = useRef(false)
+  // Each attempt (the first, then every Try again) gets its own PlaidAttempt, and with it a fresh Plaid handler.
+  const [attempt, setAttempt] = useState(0)
 
   // Step 1: as soon as the dialog opens, ask our server for a link token.
   useEffect(() => {
@@ -102,33 +103,26 @@ export function PlaidLinkDialog({ open, onOpenChange, onLinked }: PlaidLinkDialo
     [onOpenChange],
   )
 
-  const plaid = usePlaidLink({ token: linkToken.data?.linkToken ?? null, onSuccess, onExit })
-  const { open: openPlaid, ready, error: scriptError } = plaid
-
-  // Plaid is ready: hide our dialog, then open Plaid's window.
-  useEffect(() => {
-    if (!open || !ready || opened.current || phaseRef.current.name !== 'connecting') return
-    opened.current = true
-    setPhase({ name: 'plaid' })
-  }, [open, ready])
+  // Plaid is ready: hide our dialog, then (in PlaidAttempt) open Plaid's window.
+  const onReady = useCallback(() => setPhase((current) => (current.name === 'connecting' ? { name: 'plaid' } : current)), [])
   const showingPlaid = phase.name === 'plaid'
-  useEffect(() => {
-    if (!showingPlaid) return
-    const timer = setTimeout(openPlaid, OPEN_PLAID_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [showingPlaid, openPlaid])
 
   // The Plaid script didn't load (offline, or blocked by an extension): show that instead of waiting forever.
-  const view: Phase =
-    scriptError && phase.name === 'connecting'
-      ? { name: 'failed', title: 'We couldn’t load Plaid', message: 'Check your connection, or turn off any extension that blocks scripts, then try again. Nothing was linked.', canRetry: true }
-      : phase
+  const onScriptError = useCallback(
+    () =>
+      setPhase((current) =>
+        current.name === 'connecting'
+          ? { name: 'failed', title: 'We couldn’t load Plaid', message: 'Check your connection, or turn off any extension that blocks scripts, then try again. Nothing was linked.', canRetry: true }
+          : current,
+      ),
+    [],
+  )
 
-  // Every retry starts over with a fresh link token.
+  // Every retry starts over with a fresh link token and a fresh PlaidAttempt (new key).
   const retry = () => {
     resetExchange()
     resetLinkToken()
-    opened.current = false
+    setAttempt((n) => n + 1)
     setPhase({ name: 'connecting' })
     createLinkToken()
   }
@@ -148,26 +142,26 @@ export function PlaidLinkDialog({ open, onOpenChange, onLinked }: PlaidLinkDialo
         </StepActions>
       </div>
     )
-  } else if (view.name === 'failed') {
+  } else if (phase.name === 'failed') {
     body = (
       <div className="flex flex-col gap-4">
-        <StepHeading>{view.title}</StepHeading>
-        <Alert tone="bad">{view.message}</Alert>
+        <StepHeading>{phase.title}</StepHeading>
+        <Alert tone="bad">{phase.message}</Alert>
         <StepActions>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          {view.canRetry ? <Button onClick={retry}>Try again</Button> : null}
+          {phase.canRetry ? <Button onClick={retry}>Try again</Button> : null}
         </StepActions>
       </div>
     )
-  } else if (view.name === 'done') {
-    body = <LinkSuccess institutionName={view.institutionName} accounts={view.accounts} onDone={() => onOpenChange(false)} />
-  } else if (view.name === 'linking') {
+  } else if (phase.name === 'done') {
+    body = <LinkSuccess institutionName={phase.institutionName} accounts={phase.accounts} onDone={() => onOpenChange(false)} />
+  } else if (phase.name === 'linking') {
     body = (
       <div className="flex flex-col items-center gap-2 py-8 text-center">
         <Spinner label="Granting read-only access" />
-        <p className="max-w-sm text-sm text-ink-2">Importing balances and transactions from {view.institutionName}. This usually takes a few seconds.</p>
+        <p className="max-w-sm text-sm text-ink-2">Importing balances and transactions from {phase.institutionName}. This usually takes a few seconds.</p>
       </div>
     )
   } else {
@@ -179,19 +173,66 @@ export function PlaidLinkDialog({ open, onOpenChange, onLinked }: PlaidLinkDialo
   }
 
   return (
-    <Dialog
-      // Hidden while Plaid's own window is open: a modal focus trap would otherwise steal focus from Plaid's iframe.
-      open={open && !showingPlaid}
-      onOpenChange={(next) => {
-        // Don't abandon an exchange midway; the result is about to arrive.
-        if (!next && phase.name === 'linking') return
-        onOpenChange(next)
-      }}
-      title={PLAID_DIALOG_TITLE}
-      description="Plaid securely connects your bank to Aura Economics. Aura Economics never sees your bank password and only gets read-only access."
-      hideClose={phase.name === 'linking'}
-    >
-      {body}
-    </Dialog>
+    <>
+      {/* Only mounted while Plaid is needed. Unmounting destroys the handler, and after a failed script load it lets the next attempt load the script again. */}
+      {open && (phase.name === 'connecting' || showingPlaid) ? (
+        <PlaidAttempt
+          key={attempt}
+          token={linkToken.data?.linkToken ?? null}
+          show={showingPlaid}
+          onReady={onReady}
+          onScriptError={onScriptError}
+          onSuccess={onSuccess}
+          onExit={onExit}
+        />
+      ) : null}
+      <Dialog
+        // Hidden while Plaid's own window is open: a modal focus trap would otherwise steal focus from Plaid's iframe.
+        open={open && !showingPlaid}
+        onOpenChange={(next) => {
+          // Don't abandon an exchange midway; the result is about to arrive.
+          if (!next && phase.name === 'linking') return
+          onOpenChange(next)
+        }}
+        title={PLAID_DIALOG_TITLE}
+        description="Plaid securely connects your bank to Aura Economics. Aura Economics never sees your bank password and only gets read-only access."
+        hideClose={phase.name === 'linking'}
+      >
+        {body}
+      </Dialog>
+    </>
   )
+}
+
+interface PlaidAttemptProps {
+  token: string | null
+  /** Our dialog is hidden: open Plaid's window. */
+  show: boolean
+  onReady: () => void
+  onScriptError: () => void
+  onSuccess: PlaidLinkOnSuccess
+  onExit: PlaidLinkOnExit
+}
+
+/**
+ * One attempt's Plaid Link handler. Renders nothing; Plaid draws its own window.
+ *
+ * It is remounted for every attempt because react-plaid-link 5 never resets a hook: once a handler exists, `ready`
+ * stays true (even after the token goes back to null), so a reused hook would never say the next token's handler is
+ * ready. And a script that failed to load stays failed until every hook using it has unmounted.
+ */
+function PlaidAttempt({ token, show, onReady, onScriptError, onSuccess, onExit }: PlaidAttemptProps) {
+  const { open, ready, error } = usePlaidLink({ token, onSuccess, onExit })
+  useEffect(() => {
+    if (ready) onReady()
+  }, [ready, onReady])
+  useEffect(() => {
+    if (error) onScriptError()
+  }, [error, onScriptError])
+  useEffect(() => {
+    if (!show) return
+    const timer = setTimeout(open, OPEN_PLAID_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [show, open])
+  return null
 }

@@ -1,6 +1,8 @@
 import { act, screen, waitFor } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+import { setFaults } from '@/api/mock/faults'
 import { server } from '@/api/mock/node'
 import { renderWithProviders, signInAsNewUser } from '@/test/utils'
 import AccountsPage from '../AccountsPage'
@@ -10,23 +12,60 @@ import { SANDBOX_DIALOG_TITLE } from './SandboxLinkDialog'
 // Talk to "the real backend": the launcher must use real Plaid Link, not the simulated sandbox dialog.
 vi.mock('@/api/config', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/config')>()), IS_MOCK: false }))
 
-/** Plaid's window is an iframe that can't run in a test browser, so stand in for the library and drive its callbacks. */
+/**
+ * Plaid's window is an iframe that can't run in a test browser, so stand in for the library and drive its callbacks.
+ * The stand-in keeps two quirks of the real hook (react-plaid-link 5.0.0) that the dialog has to cope with:
+ *  - A hook instance never drops its handler: once it has made one, `ready` stays true, even after the token goes back to null.
+ *  - Plaid's script is cached for the whole page. If it fails to load, every instance that mounts while that failure is
+ *    cached starts with the error and never retries. The failure is forgotten only once the last instance using it unmounts.
+ */
 interface FakePlaid {
   options: null | {
     token: string | null
     onSuccess: (publicToken: string | null, metadata: unknown) => void
     onExit: (error: unknown, metadata: unknown) => void
   }
-  open: ReturnType<typeof vi.fn>
+  /** Plaid's open(), called with the link token of the handler it opens. */
+  open: Mock<(token: string) => void>
+  /** What the next load of Plaid's script fails with (null: it loads). */
   error: Error | null
+  /** The page-wide script cache: how the load went, and how many hook instances use it. */
+  script: null | { error: Error | null; users: number }
 }
-const plaid = vi.hoisted<FakePlaid>(() => ({ options: null, open: vi.fn(), error: null }))
-vi.mock('react-plaid-link', () => ({
-  usePlaidLink: (options: NonNullable<FakePlaid['options']>) => {
-    plaid.options = options
-    return { open: plaid.open, ready: options.token !== null && plaid.error === null, error: plaid.error, exit: vi.fn(), submit: vi.fn() }
-  },
-}))
+const plaid = vi.hoisted<FakePlaid>(() => ({ options: null, open: vi.fn<(token: string) => void>(), error: null, script: null }))
+vi.mock('react-plaid-link', async () => {
+  const { useCallback, useEffect, useState } = await import('react')
+  function usePlaidLink(options: NonNullable<FakePlaid['options']>) {
+    useEffect(() => {
+      plaid.options = options // the latest callbacks and token, for the test to drive
+    })
+    // The script. An instance starts from the cache, so it inherits a cached failure (and then never retries)...
+    const [error, setError] = useState(() => plaid.script?.error ?? null)
+    const [loaded, setLoaded] = useState(() => plaid.script !== null && plaid.script.error === null)
+    useEffect(() => {
+      if (error) return
+      const script = (plaid.script ??= { error: plaid.error, users: 0 }) // ...otherwise it uses the cached script, or loads it now
+      script.users += 1
+      if (script.error) setError(script.error)
+      else setLoaded(true)
+      return () => {
+        script.users -= 1
+        if (script.error && script.users === 0 && plaid.script === script) plaid.script = null
+      }
+    }, []) // eslint-disable-line react-hooks/exhaustive-deps -- like the real hook, it only looks at the script on mount
+
+    // The handler. A new one for each token, kept when the token goes back to null.
+    const [handlerToken, setHandlerToken] = useState<string | null>(null)
+    useEffect(() => {
+      if (loaded && options.token) setHandlerToken(options.token)
+    }, [loaded, options.token])
+    const open = useCallback(() => {
+      if (handlerToken) plaid.open(handlerToken)
+    }, [handlerToken])
+    return { open, ready: handlerToken !== null, error, exit: vi.fn(), submit: vi.fn() }
+  }
+  return { usePlaidLink }
+})
 
 const BANK = { name: 'First Platypus Bank', institution_id: 'ins_mock_platypus' }
 const METADATA = { institution: BANK, accounts: [], link_session_id: 'session-1' }
@@ -38,14 +77,27 @@ const listener = ({ request }: { request: Request }) => {
 const count = (suffix: string) => requests.filter((r) => r.path.endsWith(suffix)).length
 const exchangeBodies = () => Promise.all(requests.filter((r) => r.path.endsWith('/link/exchange')).map((r) => r.body))
 
+let issuedTokens: Array<Promise<string>> = []
+const onResponse = ({ request, response }: { request: Request; response: Response }) => {
+  if (new URL(request.url).pathname.endsWith('/link/token') && response.ok) issuedTokens.push(response.clone().json().then((body: { linkToken: string }) => body.linkToken))
+}
+/** The link tokens our server has handed out so far, oldest first. */
+const linkTokens = () => Promise.all(issuedTokens)
+
 beforeEach(() => {
   requests = []
+  issuedTokens = []
   plaid.options = null
   plaid.error = null
+  plaid.script = null
   plaid.open.mockClear()
   server.events.on('request:start', listener)
+  server.events.on('response:mocked', onResponse)
 })
-afterEach(() => server.events.removeListener('request:start', listener))
+afterEach(() => {
+  server.events.removeListener('request:start', listener)
+  server.events.removeListener('response:mocked', onResponse)
+})
 
 async function startLinking() {
   await signInAsNewUser()
@@ -64,6 +116,20 @@ async function startAndOpenPlaid() {
 
 const succeed = (publicToken: string | null = 'public-sandbox-abc123', metadata: unknown = METADATA) => act(() => plaid.options?.onSuccess(publicToken, metadata))
 const exit = (error: unknown = null) => act(() => plaid.options?.onExit(error, {}))
+
+/** Click Try again: our server must hand out a second link token, and Plaid must open again, with that token. */
+async function tryAgainReopensPlaid(user: UserEvent) {
+  await waitFor(() => expect(issuedTokens).toHaveLength(1)) // the first attempt's token has arrived
+  const opensBefore = plaid.open.mock.calls.length
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(plaid.open).toHaveBeenCalledTimes(opensBefore + 1))
+  const [first, second] = await linkTokens()
+  expect(count('/link/token')).toBe(2)
+  expect(second).toMatch(/^link-sandbox-/)
+  expect(second).not.toBe(first)
+  expect(plaid.open).toHaveBeenLastCalledWith(second)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument() // hidden again while Plaid is open
+}
 
 describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
   it('asks our server for a link token, opens Plaid with it, and hides its own dialog while Plaid is open', async () => {
@@ -98,7 +164,7 @@ describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
     expect(count('/link/exchange')).toBe(0)
   })
 
-  it('shows "Linking failed" when Plaid reports an error, and Try again starts over with a fresh link token', async () => {
+  it('shows "Linking failed" when Plaid reports an error, and Try again opens Plaid again with a fresh link token', async () => {
     const { user } = await startAndOpenPlaid()
     await exit({ error_type: 'ITEM_ERROR', error_code: 'INVALID_CREDENTIALS', error_message: 'The credentials were wrong.', display_message: null })
 
@@ -107,11 +173,8 @@ describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
     expect(dialog).toHaveTextContent('The credentials were wrong. Nothing was linked.')
     expect(count('/link/exchange')).toBe(0)
 
-    const firstToken = plaid.options?.token
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(plaid.open).toHaveBeenCalledTimes(2)) // Plaid opens again
-    expect(count('/link/token')).toBe(2)
-    expect(plaid.options?.token).not.toBe(firstToken)
+    await tryAgainReopensPlaid(user)
+    expect(count('/link/exchange')).toBe(0)
   })
 
   it('prefers the plain-language message Plaid supplies', async () => {
@@ -139,6 +202,22 @@ describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
+  it.each([
+    { failure: '400 invalid_public_token', publicToken: 'not-a-valid-token', aggregatorDown: false, message: /The link session expired/ },
+    { failure: '503 aggregator_unavailable', publicToken: 'public-sandbox-abc123', aggregatorDown: true, message: /reach the bank-data provider/ },
+  ])('after a failed exchange ($failure), Try again opens Plaid again with a fresh link token and can then link', async ({ publicToken, aggregatorDown, message }) => {
+    const { user } = await startAndOpenPlaid()
+    setFaults({ aggregatorDown })
+    await succeed(publicToken)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+
+    setFaults({ aggregatorDown: false })
+    await tryAgainReopensPlaid(user)
+    await succeed()
+    expect(await screen.findByRole('heading', { name: 'First Platypus Bank is linked' })).toBeInTheDocument()
+    expect(count('/link/exchange')).toBe(2)
+  })
+
   it('tells the user a bank is already linked, with no Try again', async () => {
     const { user } = await startAndOpenPlaid()
     await succeed('public-sandbox-first')
@@ -160,6 +239,16 @@ describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
     expect(await screen.findByRole('heading', { name: 'We couldn’t load Plaid' })).toBeInTheDocument()
     expect(plaid.open).not.toHaveBeenCalled()
     expect(count('/link/exchange')).toBe(0)
+  })
+
+  it('loads Plaid’s script again on Try again after it failed to load, then opens Plaid', async () => {
+    plaid.error = new Error('offline')
+    const { user } = await startLinking()
+    expect(await screen.findByRole('heading', { name: 'We couldn’t load Plaid' })).toBeInTheDocument()
+
+    plaid.error = null // back online: the next load works
+    await tryAgainReopensPlaid(user)
+    expect(plaid.open).toHaveBeenCalledTimes(1)
   })
 
   it('refuses to guess when Plaid does not say which bank or gives no token', async () => {
