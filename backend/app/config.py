@@ -1,75 +1,70 @@
-"""
-Centralized app configuration, loaded from environment variables / .env.
+"""Settings, read from the environment (or a local .env file)."""
 
-Nothing sensitive is hardcoded here. Everything comes from the environment,
-so secrets never end up in source control.
-"""
-from urllib.parse import urlsplit
+from functools import lru_cache
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from typing import Annotated
 
 
 class Settings(BaseSettings):
-    # extra="ignore": an older .env that still has JWT_* keys keeps working.
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "sqlite:///./dev.db"
+    app_env: str = "development"
+    database_url: str = "sqlite:///./commerce_dash.db"
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
 
-    # Session cookie (frontend/docs/API_CONTRACT.md §1.6). The value is an opaque
-    # random token; only its SHA-256 hash is stored in the database.
-    session_cookie_name: str = "ae_session"
-    session_expire_days: int = 7
-    # Keep True everywhere you can. Browsers accept Secure cookies on http://localhost.
     cookie_secure: bool = True
+    cookie_name: str = "cd_session"
+    session_idle_hours: int = 24
+    session_max_days: int = 14
 
-    # CORS (§1.8): EXACT frontend origins, comma-separated. Never "*".
-    frontend_origins: str = "http://localhost:5173"
+    token_encryption_key: str | None = None
 
-    # CSRF (§1.7): every POST/PATCH/PUT/DELETE must carry this header value.
-    csrf_header_value: str = "aura-economics"
+    plaid_client_id: str | None = None
+    plaid_secret: str | None = None
+    plaid_env: str = "sandbox"
+    plaid_products: Annotated[list[str], NoDecode] = ["transactions"]
+    plaid_optional_products: Annotated[list[str], NoDecode] = ["investments"]
+    plaid_timeout_seconds: float = 15
+    # Seconds to wait before the extra refresh that picks up history Plaid delivers after linking. Negative disables it.
+    post_link_refresh_delay_seconds: float = 15
 
-    mfa_issuer_name: str = "Aura Economics"
+    anthropic_api_key: str | None = None
+    llm_model: str = "claude-sonnet-5-5"
+    llm_timeout_seconds: float = 12
 
-    # Allow reserved test domains like "@example.test" (local development only).
-    allow_test_email_domains: bool = False
-
-    # Brute-force protection (in-memory, per server process).
-    login_max_failures: int = 10          # wrong passwords per (IP, email) per window
-    login_max_failures_per_ip: int = 50   # wrong passwords per IP per window, any email
-    login_window_seconds: int = 15 * 60
-    register_max_per_ip: int = 20         # registrations per IP per hour
-    register_window_seconds: int = 60 * 60
-    mfa_max_failures: int = 5             # wrong MFA codes before a lockout
-    mfa_lockout_seconds: int = 15 * 60
-
-    @field_validator("frontend_origins")
+    @field_validator("cors_origins", "plaid_products", "plaid_optional_products", mode="before")
     @classmethod
-    def _exact_origins_only(cls, value: str) -> str:
-        """
-        §1.8: CORS must name exact origins. A wildcard with credentials would let
-        any site call the API as the user and defeat the CSRF header check.
-        """
-        for origin in (o.strip() for o in value.split(",")):
-            if not origin:
-                continue
-            parts = urlsplit(origin)
-            if (
-                "*" in origin
-                or origin == "null"
-                or parts.scheme not in ("http", "https")
-                or not parts.hostname
-                or parts.path not in ("", "/")
-                or parts.query
-                or parts.fragment
-                or parts.username
-            ):
-                raise ValueError(f"FRONTEND_ORIGINS must list exact origins like http://localhost:5173 (got {origin!r})")
+    def _split_csv(cls, value):
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
+    @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", mode="after")
+    @classmethod
+    def _blank_is_none(cls, value):
+        return value or None
+
     @property
-    def cors_origins(self) -> list[str]:
-        return [origin.strip().rstrip("/") for origin in self.frontend_origins.split(",") if origin.strip()]
+    def is_production(self) -> bool:
+        return self.app_env.lower() == "production"
+
+    @property
+    def plaid_configured(self) -> bool:
+        return bool(self.plaid_client_id and self.plaid_secret)
+
+    def validate_for_startup(self) -> None:
+        """Refuse to run a process that would send credentials to every origin or store secrets unsafely."""
+        if "*" in self.cors_origins:
+            raise RuntimeError("CORS_ORIGINS must list exact origins; a wildcard cannot be combined with credentials.")
+        if self.is_production:
+            if not self.cookie_secure:
+                raise RuntimeError("COOKIE_SECURE must be true in production.")
+            if not self.token_encryption_key:
+                raise RuntimeError("TOKEN_ENCRYPTION_KEY is required in production.")
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

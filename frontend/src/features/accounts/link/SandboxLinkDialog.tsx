@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ChevronRight, CircleCheck, Info, Landmark, Lock, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Info, Landmark, Lock, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -7,7 +7,6 @@ import { useCreateLinkToken, useExchangePublicToken } from '@/api/accounts'
 import { errorMessage, isApiError } from '@/api/http'
 import { MOCK_INSTITUTIONS, type MockInstitution, SANDBOX_PASSWORD, SANDBOX_USERNAME } from '@/api/mock/institutions'
 import type { Account } from '@/api/schemas'
-import { Money } from '@/components/Money'
 import { Term } from '@/components/Term'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -15,8 +14,8 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Spinner } from '@/components/ui/Feedback'
 import { Field, Input } from '@/components/ui/Field'
 import { cn } from '@/lib/cn'
-import { ACCOUNT_TYPE_META, accountTypeLabel } from '../accountMeta'
-import { AccountMask } from '../AccountMask'
+import { accountTypeLabel } from '../accountMeta'
+import { LinkSuccess, StepActions, StepHeading } from './linkParts'
 
 export const SANDBOX_DIALOG_TITLE = 'Connect with Plaid Sandbox (simulated)'
 
@@ -129,7 +128,7 @@ export function SandboxLinkDialog({ open, onOpenChange, onLinked }: SandboxLinkD
       </div>
     )
   } else if (exchange.isSuccess) {
-    body = <LinkSuccess institution={step.institution} accounts={exchange.data.accounts} onDone={() => onOpenChange(false)} />
+    body = <LinkSuccess institutionName={step.institution.name} accounts={exchange.data.accounts} onDone={() => onOpenChange(false)} />
   } else if (exchange.isError) {
     body = <ExchangeError institution={step.institution} error={exchange.error} onRetry={() => grantAccess(step.institution)} onChooseAnother={chooseAnother} onClose={() => onOpenChange(false)} />
   } else {
@@ -156,21 +155,6 @@ export function SandboxLinkDialog({ open, onOpenChange, onLinked }: SandboxLinkD
       {body}
     </Dialog>
   )
-}
-
-/** Each step's heading takes focus when it appears, so keyboard and screen-reader users follow along. */
-function StepHeading({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLHeadingElement>(null)
-  useEffect(() => ref.current?.focus(), [])
-  return (
-    <h3 ref={ref} tabIndex={-1} className="text-base font-semibold text-ink outline-none">
-      {children}
-    </h3>
-  )
-}
-
-function StepActions({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap justify-end gap-2 pt-2">{children}</div>
 }
 
 function Note({ tone, icon, title, children }: { tone: 'info' | 'warn'; icon: ReactNode; title: string; children: ReactNode }) {
@@ -315,45 +299,6 @@ function ExchangeError({
           Choose a different bank
         </Button>
         <Button onClick={onRetry}>Try again</Button>
-      </StepActions>
-    </div>
-  )
-}
-
-function LinkSuccess({ institution, accounts, onDone }: { institution: MockInstitution; accounts: Account[]; onDone: () => void }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start gap-3">
-        <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-good" />
-        <div>
-          <StepHeading>{institution.name} is linked</StepHeading>
-          <p className="mt-1 text-sm text-ink-2">
-            We added {accounts.length === 1 ? 'this account' : `these ${accounts.length} accounts`} with read-only access. You can unlink them any time.
-          </p>
-        </div>
-      </div>
-      <ul className="divide-y divide-line rounded-lg border border-line">
-        {accounts.map((account) => {
-          const { Icon } = ACCOUNT_TYPE_META[account.type]
-          return (
-            <li key={account.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-              <Icon aria-hidden className="size-4 shrink-0 text-ink-3" />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium text-ink">{account.name}</span>
-                <span className="block text-ink-2">
-                  <AccountMask mask={account.mask} /> · {accountTypeLabel(account.type)}
-                </span>
-              </span>
-              <span className="text-right text-ink tabular">
-                <Money cents={account.currentBalanceCents} />
-                {account.type === 'credit' ? <span className="text-ink-2"> owed</span> : null}
-              </span>
-            </li>
-          )
-        })}
-      </ul>
-      <StepActions>
-        <Button onClick={onDone}>Done</Button>
       </StepActions>
     </div>
   )

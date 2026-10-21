@@ -1,172 +1,77 @@
-"""
-Pydantic schemas: the API shapes in frontend/docs/API_CONTRACT.md §4.2.
+"""Request and response models. Field names are camelCase on the wire (API contract section 1.2)."""
 
-- JSON is camelCase (§1.2); Python stays snake_case via the alias generator.
-- Validation messages are user-facing (forms show them under the field), so
-  they match the frontend's own wording in frontend/src/api/schemas.ts.
-"""
 import re
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
 
-from email_validator import EmailNotValidError, validate_email
-from pydantic import BaseModel, ConfigDict, field_serializer, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, StrictInt, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
-from pydantic_core import PydanticCustomError
 
-from app.config import settings
-from app.models import as_aware_utc
+CategoryId = Literal[
+    "income", "housing", "groceries", "dining", "transportation", "utilities",
+    "subscriptions", "shopping", "health", "entertainment", "travel", "transfer", "other",
+]  # fmt: skip
+SpendingCategoryId = Literal[
+    "housing", "groceries", "dining", "transportation", "utilities",
+    "subscriptions", "shopping", "health", "entertainment", "travel", "other",
+]  # fmt: skip
+CATEGORY_IDS: tuple[str, ...] = CategoryId.__args__  # type: ignore[attr-defined]
+SPENDING_CATEGORY_IDS: tuple[str, ...] = SpendingCategoryId.__args__  # type: ignore[attr-defined]
 
 RiskTolerance = Literal["conservative", "moderate", "aggressive"]
 GoalId = Literal[
-    "emergency_fund",
-    "pay_off_debt",
-    "save_for_home",
-    "retirement",
-    "invest_more",
-    "reduce_spending",
-    "travel",
-    "education",
-]
-RefreshCadence = Literal["daily", "manual"]
+    "emergency_fund", "pay_off_debt", "save_for_home", "retirement",
+    "invest_more", "reduce_spending", "travel", "education",
+]  # fmt: skip
+AccountType = Literal["checking", "savings", "credit", "investment"]
+AssetClass = Literal["stocks", "bonds", "cash", "other"]
+SummaryRange = Literal["7d", "30d", "90d", "12m"]
+SUMMARY_RANGES: tuple[str, ...] = SummaryRange.__args__  # type: ignore[attr-defined]
+
+Cents = StrictInt  # money is integer cents; floats are rejected
 
 
 class CamelModel(BaseModel):
-    """Responses: camelCase JSON, built from ORM objects or Python names."""
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
-class CamelInput(BaseModel):
-    """
-    Request bodies: camelCase keys only, no type coercion ("true" is not a
-    boolean, 12.5 is not cents), and unknown keys rejected. Strict like the
-    frontend's zod schemas (§1.2).
-    """
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=False, strict=True, extra="forbid")
+# ---------------------------------------------------------------- auth & profile
 
 
-# The exact pattern zod v4's z.email() uses (frontend/node_modules/zod/v4/core/regexes.js).
-# Every email the backend stores must pass it, or the frontend's UserSchema would
-# reject the account's own /auth/me response.
-_FRONTEND_EMAIL = re.compile(
-    r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$"
-)
-
-# Same cap and wording as frontend/src/features/profile/profileOptions.ts.
-MAX_MONTHLY_INCOME_CENTS = 100_000_000
-
-
-# ---- Shared validators -------------------------------------------------------
-
-def normalize_email(value: str) -> str:
-    """Valid address → ASCII (punycode domain), lowercased (§3.1). No DNS lookups."""
-    try:
-        info = validate_email(
-            value,
-            check_deliverability=False,
-            allow_smtputf8=False,
-            test_environment=settings.allow_test_email_domains,
-        )
-    except EmailNotValidError:
-        raise PydanticCustomError("email", "Enter a valid email address") from None
-    email = (info.ascii_email or "").lower()
-    if not _FRONTEND_EMAIL.fullmatch(email):
-        raise PydanticCustomError("email", "Enter a valid email address")
-    return email
-
-
-def normalize_login_email(value: str) -> str:
-    """
-    Sign-in only needs to FIND an account. An address that register would have
-    refused simply matches nobody, so it gets the usual 401 invalid_credentials
-    (which the sign-in page shows) instead of a 422 it has no field for.
-    """
-    value = value.strip()
-    if not value or len(value) > 320:
-        raise PydanticCustomError("email", "Enter a valid email address")
-    try:
-        return normalize_email(value)
-    except PydanticCustomError:
-        return value.lower()
-
-
-def clean_display_name(value: str) -> str:
-    value = value.strip()
-    if not value:
-        raise PydanticCustomError("display_name", "Enter your name")
-    if len(value) > 60:
-        raise PydanticCustomError("display_name", "Use at most 60 characters")
-    return value
-
-
-def check_password_policy(value: str) -> str:
-    """NFR-SEC-001 policy, identical to the frontend's PasswordSchema."""
-    if len(value) < 10:
-        raise PydanticCustomError("password_policy", "Use at least 10 characters")
-    if len(value) > 128:
-        raise PydanticCustomError("password_policy", "Use at most 128 characters")
-    if not re.search(r"[A-Za-z]", value):
-        raise PydanticCustomError("password_policy", "Include at least one letter")
-    if not re.search(r"\d", value):
-        raise PydanticCustomError("password_policy", "Include at least one number")
-    if re.search(r"[\x00-\x1f\x7f]", value):
-        raise PydanticCustomError("password_policy", "Password can't contain control characters")
-    return value
-
-
-def reject_null(value):
-    """For optional PATCH fields that may be omitted but never sent as null."""
-    if value is None:
-        raise PydanticCustomError("not_null", "This field can't be empty")
-    return value
-
-
-# ---- Auth ---------------------------------------------------------------------
-
-class RegisterInput(CamelInput):
-    display_name: str
-    email: str
-    password: str
-
-    @field_validator("display_name")
-    @classmethod
-    def _name(cls, value: str) -> str:
-        return clean_display_name(value)
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, value: str) -> str:
-        return normalize_email(value)
+class RegisterInput(CamelModel):
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    email: EmailStr
+    password: Annotated[str, Field(min_length=10, max_length=128)]
 
     @field_validator("password")
     @classmethod
-    def _password(cls, value: str) -> str:
-        return check_password_policy(value)
-
-
-class LoginInput(CamelInput):
-    email: str
-    password: str
-    # Extension to the contract (§3.1): only needed for users who turned on MFA.
-    mfa_code: str | None = None
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, value: str) -> str:
-        return normalize_login_email(value)
-
-    @field_validator("password")
-    @classmethod
-    def _password_present(cls, value: str) -> str:
-        if not value:
-            raise PydanticCustomError("required", "Enter your password")
+    def _password_policy(cls, value: str) -> str:
+        if not re.search(r"[A-Za-z]", value):
+            raise ValueError("Include at least one letter")
+        if not re.search(r"\d", value):
+            raise ValueError("Include at least one number")
         return value
 
 
-class UserOut(CamelModel):
-    """The `User` schema. Never includes password or MFA secrets."""
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+class LoginInput(CamelModel):
+    email: EmailStr
+    password: Annotated[str, Field(min_length=1, max_length=1024)]
 
+
+class UpdateProfileInput(CamelModel):
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
+    risk_tolerance: RiskTolerance | None = None
+    goals: Annotated[list[GoalId], Field(max_length=8)] | None = None
+    monthly_income_cents: Annotated[StrictInt, Field(ge=0)] | None = None
+    onboarding_complete: StrictBool | None = None
+
+    @field_validator("goals")
+    @classmethod
+    def _dedupe(cls, value):
+        return None if value is None else list(dict.fromkeys(value))
+
+
+class UserOut(CamelModel):
     id: str
     email: str
     display_name: str
@@ -176,76 +81,288 @@ class UserOut(CamelModel):
     goals: list[GoalId]
     monthly_income_cents: int | None
 
-    @field_serializer("created_at")
-    def _with_offset(self, value: datetime) -> datetime:
-        # §1.4: timestamps must carry an offset; naive ones are rejected by the frontend.
-        return as_aware_utc(value)
-
-
-# ---- Profile & preferences ------------------------------------------------------
-
-class UpdateProfileInput(CamelInput):
-    """Every field optional; send only what changed (§3.2)."""
-    display_name: str | None = None
-    risk_tolerance: RiskTolerance | None = None
-    goals: list[GoalId] | None = None
-    monthly_income_cents: int | None = None
-    onboarding_complete: bool | None = None
-
-    @field_validator("display_name", "risk_tolerance", "goals", "onboarding_complete", mode="before")
-    @classmethod
-    def _not_null(cls, value):
-        return reject_null(value)
-
-    @field_validator("display_name")
-    @classmethod
-    def _name(cls, value: str) -> str:
-        return clean_display_name(value)
-
-    @field_validator("goals")
-    @classmethod
-    def _goals(cls, value: list[str]) -> list[str]:
-        if len(value) > 8:
-            raise PydanticCustomError("goals", "Choose at most 8 goals")
-        return list(dict.fromkeys(value))  # drop duplicates, keep order
-
-    @field_validator("monthly_income_cents")
-    @classmethod
-    def _income(cls, value: int | None) -> int | None:
-        if value is None:
-            return value
-        if value < 0:
-            raise PydanticCustomError("income", "Income can't be negative")
-        if value > MAX_MONTHLY_INCOME_CENTS:
-            raise PydanticCustomError("income", "That looks too high for one month. Check for extra zeros.")
-        return value
-
 
 class PreferencesOut(CamelModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
-
     budget_alerts_enabled: bool
     ai_uses_profile: bool
-    refresh_cadence: RefreshCadence
+    refresh_cadence: Literal["daily", "manual"]
 
 
-class UpdatePreferencesInput(CamelInput):
-    budget_alerts_enabled: bool | None = None
-    ai_uses_profile: bool | None = None
-    refresh_cadence: RefreshCadence | None = None
+class UpdatePreferencesInput(CamelModel):
+    budget_alerts_enabled: StrictBool | None = None
+    ai_uses_profile: StrictBool | None = None
+    refresh_cadence: Literal["daily", "manual"] | None = None
 
-    @field_validator("budget_alerts_enabled", "ai_uses_profile", "refresh_cadence", mode="before")
+
+# ---------------------------------------------------------------- accounts & linking
+
+
+class AccountOut(CamelModel):
+    id: str
+    institution_id: str
+    institution_name: str
+    name: str
+    mask: str
+    type: AccountType
+    current_balance_cents: int
+    available_balance_cents: int | None
+    currency: Literal["USD"]
+    status: Literal["ok", "stale", "error"]
+    last_synced_at: datetime
+
+
+class AccountList(CamelModel):
+    items: list[AccountOut]
+
+
+class LinkTokenOut(CamelModel):
+    link_token: str
+    expires_at: datetime
+    environment: Literal["sandbox", "development", "production"]
+
+
+class ExchangeInput(CamelModel):
+    public_token: Annotated[str, Field(min_length=1, max_length=500)]
+    institution_id: Annotated[str, Field(min_length=1, max_length=100)]
+    institution_name: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class ExchangeResult(CamelModel):
+    accounts: list[AccountOut]
+
+
+class RefreshResult(CamelModel):
+    refreshed_at: datetime
+    accounts: list[AccountOut]
+
+
+# ---------------------------------------------------------------- transactions
+
+
+class TransactionOut(CamelModel):
+    id: str
+    account_id: str
+    date: date
+    description: str
+    merchant_name: str | None
+    amount_cents: int
+    category: CategoryId
+    category_source: Literal["auto", "user"]
+    pending: bool
+
+
+class TransactionPage(CamelModel):
+    items: list[TransactionOut]
+    page: int
+    page_size: int
+    total: int
+
+
+class UpdateTransactionInput(CamelModel):
+    category: CategoryId
+
+
+# ---------------------------------------------------------------- summary & investments
+
+
+class CategoryAmount(CamelModel):
+    category: CategoryId
+    amount_cents: int
+
+
+class CashflowPoint(CamelModel):
+    month: str
+    income_cents: int
+    spending_cents: int
+
+
+class NetWorthPoint(CamelModel):
+    date: date
+    net_worth_cents: int
+
+
+class SummaryOut(CamelModel):
+    as_of: datetime
+    last_synced_at: datetime | None
+    stale: bool
+    range: SummaryRange
+    net_worth_cents: int
+    cash_cents: int
+    investments_cents: int
+    debt_cents: int
+    income_cents: int
+    spending_cents: int
+    spending_by_category: list[CategoryAmount]
+    cashflow: list[CashflowPoint]
+    net_worth_history: list[NetWorthPoint]
+
+
+class AllocationSlice(CamelModel):
+    asset_class: AssetClass
+    value_cents: int
+    ratio: float
+
+
+class HoldingOut(CamelModel):
+    id: str
+    account_id: str
+    symbol: str
+    name: str
+    asset_class: AssetClass
+    quantity: float
+    price_cents: int
+    value_cents: int
+    cost_basis_cents: int | None
+
+
+class PerformancePoint(CamelModel):
+    date: date
+    value_cents: int
+
+
+class InvestmentsOut(CamelModel):
+    as_of: datetime
+    total_value_cents: int
+    allocation: list[AllocationSlice]
+    holdings: list[HoldingOut]
+    performance: list[PerformancePoint]
+
+
+# ---------------------------------------------------------------- budgets
+
+
+class AiText(CamelModel):
+    text: str
+    generated_at: datetime
+    disclaimer: str
+
+
+class BudgetStatusOut(CamelModel):
+    id: str
+    category: CategoryId
+    limit_cents: int
+    month: str
+    spent_cents: int
+    ratio: float
+    level: Literal["ok", "warning", "exceeded"]
+    recommendation: AiText | None
+    created_at: datetime
+
+
+class BudgetList(CamelModel):
+    month: str
+    items: list[BudgetStatusOut]
+
+
+LimitCents = Annotated[StrictInt, Field(gt=0, le=10**12)]
+
+
+class CreateBudgetInput(CamelModel):
+    category: SpendingCategoryId
+    limit_cents: LimitCents
+
+    @field_validator("limit_cents", mode="before")
     @classmethod
-    def _not_null(cls, value):
-        return reject_null(value)
+    def _positive_message(cls, value):
+        return _limit_check(value)
 
 
-# ---- MFA (extension to the contract) ---------------------------------------------
+class UpdateBudgetInput(CamelModel):
+    limit_cents: LimitCents
 
-class MfaEnrollOut(CamelModel):
-    secret: str
-    otpauth_url: str  # render as a QR code client-side
+    @field_validator("limit_cents", mode="before")
+    @classmethod
+    def _positive_message(cls, value):
+        return _limit_check(value)
 
 
-class MfaVerifyInput(CamelInput):
-    code: str
+def _limit_check(value):
+    """Friendly messages for the budget limit field (FR-BUD-003); the type check still runs afterwards."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        if isinstance(value, float):
+            raise ValueError("Enter a whole number of cents")
+        return value
+    if value <= 0:
+        raise ValueError("Budget must be greater than $0")
+    return value
+
+
+# ---------------------------------------------------------------- financial plan
+
+
+class PlanPattern(CamelModel):
+    id: str
+    text: str
+    trend: Literal["up", "down", "flat"]
+    category: CategoryId | None
+
+
+class PlanStep(CamelModel):
+    id: str
+    priority: int
+    title: str
+    detail: str
+    area: Literal["savings", "spending", "investing", "debt"]
+
+
+class SavingsGoal(CamelModel):
+    title: str
+    target_cents: int
+    current_cents: int
+    monthly_contribution_cents: int
+    target_date: date
+    rationale: str
+
+
+class SpendingAdjustment(CamelModel):
+    category: CategoryId
+    current_monthly_cents: int
+    suggested_monthly_cents: int
+    rationale: str
+
+
+class InvestmentComment(CamelModel):
+    risk_tolerance: RiskTolerance | None
+    text: str
+
+
+class FinancialPlanOut(CamelModel):
+    id: str
+    generated_at: datetime
+    data_as_of: datetime
+    model: str
+    prompt_version: str
+    summary: str
+    health_label: Literal["needs_attention", "on_track", "strong"]
+    patterns: list[PlanPattern]
+    steps: list[PlanStep]
+    savings_goal: SavingsGoal
+    spending_adjustment: SpendingAdjustment
+    investment_comment: InvestmentComment
+    disclaimer: str
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, protected_namespaces=())
+
+
+# ---------------------------------------------------------------- assistant
+
+
+class ChatMessageOut(CamelModel):
+    id: str
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: datetime
+    disclaimer: str | None
+
+
+class ChatHistory(CamelModel):
+    items: list[ChatMessageOut]
+
+
+class SendMessageInput(CamelModel):
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class SendMessageResult(CamelModel):
+    user_message: ChatMessageOut
+    reply: ChatMessageOut

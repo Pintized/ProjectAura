@@ -1,131 +1,136 @@
-# Aura Economics API (FastAPI)
+# Commerce Dash API
 
-The backend for Aura Economics. It implements the **account part** of the frontend's API contract, [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md):
+FastAPI service for Commerce Dash, mounted under `/api/v1`. It implements the contract in
+[`../frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md): camelCase JSON, money as integer cents,
+the `{ "error": { code, message, fieldErrors } }` envelope, httpOnly session cookies, CSRF header checks, and CORS with credentials.
 
-- **Auth (§3.1):** register, sign in, sign out, current user
-- **Profile and preferences (§3.2):** onboarding answers, account deletion, settings
-- **Two-step sign-in (TOTP MFA):** an extension to the contract
+What was built and how it was verified is recorded in [`docs/TASKS.md`](docs/TASKS.md).
 
-Financial features (accounts and Plaid linking, transactions, summary, budgets, the AI plan, and the assistant, §3.3–3.8) are **not built yet**. Until they are, the frontend's mock mode covers them.
+## Quick start (Windows PowerShell)
 
-Originally built by **Alex Ghasemi** as "Phase 1: Auth" (JWT tokens, bcrypt, TOTP MFA). It was then adapted to the shared API contract so the frontend can use it directly (see [What changed from Phase 1](#what-changed-from-phase-1)).
-
-## Setup
-
-```bash
+```powershell
 cd backend
-python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements-dev.txt   # app + test dependencies
-
-cp .env.example .env
-# For quick local testing without Postgres, set in .env:
-#   DATABASE_URL=sqlite:///./dev.db
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env          # then edit .env (see Configuration)
+uvicorn app.main:app --reload   # http://localhost:8000  (interactive docs at /docs)
 ```
 
-Python 3.11–3.13 work. `psycopg2-binary` is pinned to 2.9.10, the first release with Python 3.13 builds.
+Run the frontend against it from `frontend/`:
 
-> **Upgrading from Phase 1?** Delete your old `dev.db`. Tables are created with `create_all`, which never changes existing tables, so an old database is missing the new columns. Before this touches a real Postgres database, switch to Alembic migrations.
-
-## Run
-
-```bash
-uvicorn app.main:app --reload            # http://localhost:8000
+```powershell
+npm run dev:http                # uses VITE_API_BASE_URL=http://localhost:8000/api/v1
 ```
 
-- API base URL: `http://localhost:8000/api/v1` (the frontend's default in http mode)
-- Interactive docs: http://localhost:8000/docs
-- Health check: http://localhost:8000/health
+Use `localhost` for both the API and the frontend. Mixing `localhost` and `127.0.0.1` makes them different sites, so the
+`SameSite=Lax` session cookie is never sent and every call returns 401.
 
-### With the frontend
+## Configuration
 
-```bash
-# terminal 1
-cd backend && uvicorn app.main:app --reload
-# terminal 2
-cd frontend && npm run dev:http          # http://localhost:5173
+Settings come from environment variables or `backend/.env` (see [`.env.example`](.env.example)).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_ENV` | `development` | `production` refuses to start without `TOKEN_ENCRYPTION_KEY` and with `COOKIE_SECURE=false`. |
+| `DATABASE_URL` | `sqlite:///./commerce_dash.db` | Any SQLAlchemy URL. Tables are created at startup. |
+| `CORS_ORIGINS` | `http://localhost:5173` | Exact origins, comma separated. A wildcard is refused at startup (it cannot be combined with credentials). |
+| `COOKIE_SECURE` | `true` | Sets the `Secure` flag on the session cookie. Browsers accept it on `http://localhost`. |
+| `SESSION_IDLE_HOURS` / `SESSION_MAX_DAYS` | `24` / `14` | Inactivity timeout and absolute session lifetime. |
+| `TOKEN_ENCRYPTION_KEY` | none | Encrypts bank access tokens at rest. Required to link a bank. Comma-separate several keys to rotate (first encrypts, all decrypt). |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` | none, `sandbox` | Plaid credentials. Without them, linking returns `503 aggregator_unavailable`. |
+| `PLAID_PRODUCTS`, `PLAID_OPTIONAL_PRODUCTS` | `transactions`, `investments` | Products requested in the link token. |
+| `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
+| `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS` | none, `claude-sonnet-5-5`, `12` | Text-generation provider for the plan, budget tips and assistant. Without a key those return `503 llm_unavailable`; everything else works. |
+
+Generate an encryption key:
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Use `localhost` for **both**. With `localhost` on one side and `127.0.0.1` on the other, the browser treats them as different sites and won't send the session cookie (every call returns 401). `FRONTEND_ORIGINS` in `.env` must list the frontend's exact origin.
+## Linking a bank (Plaid)
 
-## Tests
+1. The browser calls `POST /link/token`, opens Plaid Link with that token, and receives a `public_token`.
+2. It sends `publicToken`, `institutionId` and `institutionName` to `POST /link/exchange`.
+3. The server exchanges the token, stores the access token **encrypted** (never returned, never logged), and imports accounts, transactions and holdings.
 
-```bash
-pytest                                   # backend tests
+The frontend opens the real Plaid Link (`frontend/src/features/accounts/link/PlaidLinkDialog.tsx`); in Plaid's sandbox sign in with `user_good` / `pass_good`.
+To exercise the exchange without the popup, create a sandbox public token directly and post it with the CSRF header:
+
+```powershell
+$p = Invoke-RestMethod https://sandbox.plaid.com/sandbox/public_token/create -Method Post -ContentType 'application/json' `
+  -Body (@{ client_id=$env:PLAID_CLIENT_ID; secret=$env:PLAID_SECRET; institution_id='ins_109508'; initial_products=@('transactions') } | ConvertTo-Json)
+# then, signed in (cookie jar), POST /api/v1/link/exchange with
+# { "publicToken": "<p.public_token>", "institutionId": "ins_109508", "institutionName": "First Platypus Bank" }
 ```
 
-**Live contract test.** This runs the frontend's real API client, including its zod schemas, against a running backend. Any mismatch with the contract fails it:
+Imports follow these rules: amounts are converted to integer cents and the sign is flipped (our negative = money out); Plaid's
+categories map onto the 13 app categories; credit-card payment lines that Plaid labels as a generic loan payment (for example "AUTOMATIC PAYMENT - THANK YOU") count as transfers, not spending; a category the user set by hand is never overwritten by a later sync; accounts without a
+usable 2-4 character mask, loan accounts and non-USD accounts are skipped.
 
-```bash
-uvicorn app.main:app --port 8765         # from backend/, in one terminal
-cd ../frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:8765/api/v1 \
-  VITE_CONTRACT_LIVE=1 npx vitest run src/api/contract.live.test.ts
+## Scheduled refresh
+
+Users with `refreshCadence: "daily"` are refreshed by a job; run it from a scheduler (Task Scheduler or cron) once a day:
+
+```powershell
+python -m app.jobs refresh
 ```
 
-## Endpoints
+## Tests and checks
 
-All paths are under **`/api/v1`**. JSON is **camelCase**. Errors are `{ "error": { "code", "message", "fieldErrors"? } }`.
+```powershell
+pytest                                        # 182 tests, no network, no keys needed
+python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
+node --experimental-strip-types contract/check.mts   # terminal 2: validates every response with the frontend's zod schemas
+```
 
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| POST | `/auth/register` | no | Create an account (`displayName`, `email`, `password`). Returns the `User` and sets the session cookie. |
-| POST | `/auth/login` | no | Sign in. Returns the `User` and sets the session cookie. Send `mfaCode` too if MFA is on. |
-| POST | `/auth/logout` | no | End the session and clear the cookie. 204 even without a session. |
-| GET | `/auth/me` | yes | The signed-in `User`. 401 `unauthorized` when signed out. |
-| PATCH | `/me` | yes | Update the profile and onboarding answers. Send only what changed. |
-| DELETE | `/me` | yes | Delete the account and all its data, and end the session. |
-| GET | `/me/preferences` | yes | `{ budgetAlertsEnabled, aiUsesProfile, refreshCadence }` |
-| PATCH | `/me/preferences` | yes | Update any subset. Returns the full preferences. |
-| POST | `/auth/mfa/enroll` | yes | *(extension)* A new TOTP secret and `otpauthUrl`, to show as a QR code |
-| POST | `/auth/mfa/verify` | yes | *(extension)* Confirm a code from the authenticator app. This turns MFA on. |
+The contract check imports `frontend/src/api/schemas.ts` directly, so it fails in exactly the places the browser would report
+`contract_mismatch`. It needs Node 22.18 or newer and the frontend's `npm install`.
 
-## How it's built, and why
+## Layout
 
-- **Session cookies, not tokens in JavaScript (contract §1.6).**
-  - Sign-in sets an `HttpOnly; Secure; SameSite=Lax` cookie holding a random 256-bit token.
-  - The database stores only its **SHA-256 hash**, so a leaked table can't be replayed as live sessions.
-  - Sessions are rows, so they can be revoked (sign out, account deletion) and they expire after `SESSION_EXPIRE_DAYS`.
-  - Each sign-in starts a fresh session and retires the old cookie, which prevents session fixation.
-- **CSRF (§1.7).** Every `POST`/`PATCH`/`PUT`/`DELETE` must send `X-Requested-With: aura-economics`; otherwise it gets **403 `csrf_failed`**. A form on another site can't set that header.
-- **CORS (§1.8).** Only the exact origins in `FRONTEND_ORIGINS` are allowed, with credentials. Never `*`.
-- **Errors (§1.9).** FastAPI's default `{"detail": …}` responses are converted to the contract's envelope. Validation messages are written for users and match the frontend's form wording (e.g. "Use at least 10 characters"). `fieldErrors` keys are the camelCase request fields.
-- **Passwords (NFR-SEC-001).**
-  - Hashed with `bcrypt_sha256` via passlib: SHA-256 first, then bcrypt. Every character of a long password counts (plain bcrypt ignores everything past 72 bytes). Older plain-bcrypt hashes still verify and are upgraded at the user's next sign-in.
-  - Policy: 10–128 characters, at least one letter and one number (same as the frontend).
-  - A wrong password and an unknown email get the **same** 401 `invalid_credentials` response.
-  - For an unknown email the server still runs a bcrypt check against a dummy hash, so response time doesn't reveal which emails are registered.
-- **Throttling.**
-  - Wrong passwords are limited per (IP, email) and per IP; registrations are limited per IP. Over the limit: `429 too_many_attempts` with `Retry-After`. Limits are set in `config.py`.
-  - The counters are in memory, which is fine for a single server process. Behind several processes, move them to Redis or the reverse proxy.
-- **Strict input.** Request bodies reject unknown keys, snake_case keys, and wrong types (`"true"` is not a boolean; cents are integers). Emails are normalized to ASCII and lowercased, and must also pass the frontend's own email rule. Monthly income is capped at $1,000,000.
-- **Errors never break CORS.** Middleware turns unexpected exceptions into the `500 internal_error` envelope *inside* the CORS layer, so the browser can read it. The CSRF check also runs as middleware, before the body is parsed.
-- **Safe startup.** If the database is missing columns (an old `dev.db`), the app refuses to start and explains what to do, instead of failing on every request.
-- **Timestamps** always carry a timezone offset (§1.4), even after SQLite drops it on round-trip.
-- **MFA (extension).**
-  - TOTP via `pyotp`, as in Phase 1. Enrolling doesn't turn MFA on until `/auth/mfa/verify` succeeds.
-  - Once MFA is on, enrolling again returns `409 mfa_already_enabled`, so a stolen session can't switch the second factor off or replace it. Turning MFA on signs out every other browser.
-  - Codes are single-use (no replay). Five wrong codes lock MFA for 15 minutes.
-  - Known gap: TOTP secrets are stored unencrypted. Encrypting them needs a key-management decision (for example a key from the environment), which is left for later.
-  - When MFA is on, `/auth/login` needs `mfaCode`. Without it: 401 `mfa_required`. With a wrong code: 401 `invalid_mfa_code`.
-  - The frontend doesn't have an MFA screen yet.
+```
+app/
+  main.py            app factory, CORS, CSRF middleware, router wiring
+  config.py          settings and startup safety checks
+  db.py, models.py   engine, UTC datetime type, tables
+  schemas.py         camelCase request/response models
+  errors.py          error envelope and handlers
+  security.py        argon2id hashing, session token hashing, token encryption
+  deps.py            current user, session cookie helpers
+  middleware.py      CSRF header check
+  jobs.py            scheduled refresh
+  routers/           auth, profile, accounts, transactions, summary, budgets, insights, assistant
+  services/
+    plaid_client.py  Plaid REST access -> plain records
+    sync.py          import and refresh (fetch first, then write)
+    categorize.py    Plaid category / account / asset-class mapping
+    finance.py       summary, investments, budget calculations
+    context.py       the masked, aggregated data the generator may see
+    plan.py          financial plan (server-computed numbers + generated wording)
+    assistant.py     chat answers
+    budget_tips.py   tips for budgets at 95%+
+    grounding.py     shared rules, figure checking
+    llm.py           text-generation gateway
+tests/               pytest suite and test doubles
+contract/check.mts   live contract check
+```
 
-## What changed from Phase 1
+## Behaviour worth knowing
 
-| Phase 1 (original) | Now | Why |
-|---|---|---|
-| Files uploaded flat at the repo root | `backend/app/…`, `backend/app/auth/…` | The imports expected this layout. The server couldn't start before. |
-| JWT access + refresh tokens returned in JSON; `Authorization: Bearer` | httpOnly session cookie; refresh tokens removed | The contract (§1.6): the frontend never handles tokens, which keeps them away from XSS |
-| `/auth/signup`, no prefix | `/api/v1/auth/register` | Contract paths |
-| snake_case JSON; `{"detail": …}` errors | camelCase; `{ "error": { code, message, fieldErrors } }` | Contract §1.2, §1.9 |
-| `User`: `id, email, mfa_enabled, risk_tolerance, created_at` | `User`: `id, email, displayName, createdAt, onboardingComplete, riskTolerance, goals, monthlyIncomeCents` | The onboarding and profile pages need these |
-| 8+ character passwords | 10–128, with a letter and a number | Same rule as the frontend |
-| Refresh tokens stored as plain text | Session tokens stored as SHA-256 hashes | A database leak can't be replayed |
-| — | Profile, account deletion, preferences; CSRF check; CORS | Contract §3.2, §1.7, §1.8 |
-| `python-jose` | Removed (no JWTs) | Unused |
-| `psycopg2-binary==2.9.9` | `2.9.10` | 2.9.9 has no Python 3.13 build |
+- **Dates:** "today", months and ranges use the current UTC date everywhere.
+- **Sessions:** the cookie holds a random token; only its SHA-256 is stored. Sign-in always issues a new session. Sessions end after 24 hours idle or 14 days total.
+- **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
+- **Failures keep data:** a failed refresh marks accounts `stale` and keeps balances, transactions and timestamps. A failed plan keeps the previous plan. A failed chat saves neither message. Budgets never fail because of the generator.
+- **What the generator sees:** only the masked, aggregated summary built in `services/context.py` (contract section 6.1). Account names, masks, institution names, ids, email, surname and bank credentials are never included; profile answers are included only while `aiUsesProfile` is on.
+- **Generated text is checked:** dollar figures must come from the supplied data, and text that promises Commerce Dash will move money is rejected. Plan wording is retried once, then the request fails with `503 llm_unavailable`.
 
-Kept from Phase 1: FastAPI + SQLAlchemy, bcrypt via passlib, revocable server-side sessions (refresh-token rows became session rows), and TOTP MFA (enroll → verify).
+## Error codes beyond the contract table
 
-## Next up
-
-Accounts and Plaid linking (§3.3), then transactions, summary, budgets, the AI plan, and the assistant (§3.4–3.8). Each section of the contract lists the exact request and response shapes, status codes, and error codes. The frontend's mock (`frontend/src/api/mock/handlers.ts`) is a working reference implementation of every one of them.
+| Status | Code | When |
+| --- | --- | --- |
+| 403 | `csrf_failed` | State-changing request without `X-Requested-With: commerce-dash` (contract open question 3). |
+| 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
+| 405 | `method_not_allowed` | Wrong method for a known path. |
+| 500 | `internal_error` | Unexpected failure. Details are logged, never returned. |

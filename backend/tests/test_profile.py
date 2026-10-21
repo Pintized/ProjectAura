@@ -1,70 +1,99 @@
-"""Profile and preferences: frontend/docs/API_CONTRACT.md §3.2, §4.2 (Scope FR19/FR20, DATA-USER)."""
-from app.database import SessionLocal
-from app.models import AuthSession, Preferences, User
-from tests.conftest import PASSWORD, register
+from tests.conftest import PASSWORD, new_client, register
 
-DEFAULT_PREFS = {"budgetAlertsEnabled": True, "aiUsesProfile": True, "refreshCadence": "daily"}
+API = "/api/v1"
 
 
-def test_onboarding_patch_updates_only_sent_fields(client):
-    register(client)
+def test_profile_requires_a_session(client):
+    for method, path in (("patch", "/me"), ("delete", "/me"), ("get", "/me/preferences"), ("patch", "/me/preferences")):
+        r = getattr(client, method)(f"{API}{path}")
+        assert r.status_code == 401, (method, path)
+        assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_onboarding_answers_and_state_are_saved(client, user):
     r = client.patch(
-        "/api/v1/me",
-        json={"riskTolerance": "moderate", "goals": ["emergency_fund", "invest_more"], "monthlyIncomeCents": 450000, "onboardingComplete": True},
+        f"{API}/me",
+        json={"riskTolerance": "moderate", "goals": ["emergency_fund", "invest_more", "emergency_fund"], "monthlyIncomeCents": 520000, "onboardingComplete": True},
     )
     assert r.status_code == 200
     body = r.json()
-    assert body["riskTolerance"] == "moderate"
-    assert body["goals"] == ["emergency_fund", "invest_more"]
-    assert body["monthlyIncomeCents"] == 450000 and body["onboardingComplete"] is True
-    assert body["displayName"] == "Taylor Test"  # untouched
-
-    r = client.patch("/api/v1/me", json={"displayName": "Taylor T."})
-    assert r.json()["displayName"] == "Taylor T." and r.json()["riskTolerance"] == "moderate"
-    # Income can be cleared with an explicit null.
-    assert client.patch("/api/v1/me", json={"monthlyIncomeCents": None}).json()["monthlyIncomeCents"] is None
+    assert body["riskTolerance"] == "moderate" and body["monthlyIncomeCents"] == 520000 and body["onboardingComplete"] is True
+    assert body["goals"] == ["emergency_fund", "invest_more"]  # duplicates dropped, order kept
+    assert client.get(f"{API}/auth/me").json() == body
 
 
-def test_profile_validation_errors_use_camel_case_fields(client):
-    register(client)
-    cases = [
-        ({"riskTolerance": "yolo"}, "riskTolerance"),
-        ({"goals": ["buy_a_boat"]}, "goals"),
-        ({"monthlyIncomeCents": -1}, "monthlyIncomeCents"),
-        ({"monthlyIncomeCents": 12.5}, "monthlyIncomeCents"),
-        ({"displayName": ""}, "displayName"),
-        ({"onboardingComplete": None}, "onboardingComplete"),
-    ]
-    for body, field in cases:
-        r = client.patch("/api/v1/me", json=body)
-        assert r.status_code == 422, body
-        assert field in r.json()["error"]["fieldErrors"], (body, r.json())
+def test_patch_only_changes_the_fields_sent(client, user):
+    client.patch(f"{API}/me", json={"riskTolerance": "aggressive", "monthlyIncomeCents": 100})
+    r = client.patch(f"{API}/me", json={"displayName": "  Sam  "})
+    assert r.json()["displayName"] == "Sam"
+    assert r.json()["riskTolerance"] == "aggressive" and r.json()["monthlyIncomeCents"] == 100
 
 
-def test_delete_account_removes_everything_and_ends_the_session(client):
-    register(client)
-    r = client.delete("/api/v1/me")
-    assert r.status_code == 204
-    assert client.get("/api/v1/auth/me").status_code == 401
-    relogin = client.post("/api/v1/auth/login", json={"email": "taylor@aurateam.io", "password": PASSWORD})
-    assert relogin.status_code == 401 and relogin.json()["error"]["code"] == "invalid_credentials"
-    with SessionLocal() as db:
-        assert db.query(User).count() == 0
-        assert db.query(AuthSession).count() == 0
-        assert db.query(Preferences).count() == 0
+def test_monthly_income_can_be_cleared_with_null_but_other_fields_cannot(client, user):
+    client.patch(f"{API}/me", json={"monthlyIncomeCents": 100})
+    assert client.patch(f"{API}/me", json={"monthlyIncomeCents": None}).json()["monthlyIncomeCents"] is None
+    for field in ("displayName", "riskTolerance", "goals", "onboardingComplete"):
+        r = client.patch(f"{API}/me", json={field: None})
+        assert r.status_code == 422 and field in r.json()["error"]["fieldErrors"], field
 
 
-def test_preferences_defaults_and_partial_update_returns_full_object(client):
-    register(client)
-    assert client.get("/api/v1/me/preferences").json() == DEFAULT_PREFS
-    r = client.patch("/api/v1/me/preferences", json={"refreshCadence": "manual"})
+def test_profile_validation_errors_name_the_camel_case_field(client, user):
+    cases = {
+        "displayName": "",
+        "riskTolerance": "reckless",
+        "goals": ["win_lottery"],
+        "monthlyIncomeCents": -1,
+        "onboardingComplete": "yes",
+    }
+    for field, value in cases.items():
+        r = client.patch(f"{API}/me", json={field: value})
+        assert r.status_code == 422, field
+        assert r.json()["error"]["code"] == "validation_error"
+        assert field in r.json()["error"]["fieldErrors"], field
+    assert client.patch(f"{API}/me", json={"monthlyIncomeCents": 12.5}).status_code == 422  # money is whole cents
+    too_many = ["emergency_fund", "pay_off_debt", "save_for_home", "retirement", "invest_more", "reduce_spending", "travel", "education", "travel"]
+    assert client.patch(f"{API}/me", json={"goals": too_many}).status_code == 422
+
+
+def test_cannot_change_email_or_id_through_profile(client, user):
+    r = client.patch(f"{API}/me", json={"email": "evil@example.com", "id": "usr_other", "passwordHash": "x"})
     assert r.status_code == 200
-    assert r.json() == {**DEFAULT_PREFS, "refreshCadence": "manual"}
-    bad = client.patch("/api/v1/me/preferences", json={"refreshCadence": "hourly"})
-    assert bad.status_code == 422 and "refreshCadence" in bad.json()["error"]["fieldErrors"]
+    assert r.json()["email"] == user["email"] and r.json()["id"] == user["id"]
 
 
-def test_profile_routes_require_a_session(client):
-    for method, path in [("patch", "/api/v1/me"), ("delete", "/api/v1/me"), ("get", "/api/v1/me/preferences"), ("patch", "/api/v1/me/preferences")]:
-        r = getattr(client, method)(path, **({"json": {}} if method == "patch" else {}))
-        assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized", (method, path)
+def test_preferences_defaults_and_partial_update(client, user):
+    assert client.get(f"{API}/me/preferences").json() == {"budgetAlertsEnabled": True, "aiUsesProfile": True, "refreshCadence": "daily"}
+    r = client.patch(f"{API}/me/preferences", json={"aiUsesProfile": False})
+    assert r.status_code == 200
+    assert r.json() == {"budgetAlertsEnabled": True, "aiUsesProfile": False, "refreshCadence": "daily"}  # the full object comes back
+    assert client.patch(f"{API}/me/preferences", json={"refreshCadence": "manual", "budgetAlertsEnabled": False}).json() == {
+        "budgetAlertsEnabled": False, "aiUsesProfile": False, "refreshCadence": "manual",
+    }  # fmt: skip
+    assert client.get(f"{API}/me/preferences").json()["refreshCadence"] == "manual"
+
+
+def test_preferences_validation(client, user):
+    for body in ({"refreshCadence": "hourly"}, {"aiUsesProfile": "no"}, {"budgetAlertsEnabled": None}):
+        r = client.patch(f"{API}/me/preferences", json=body)
+        assert r.status_code == 422, body
+        assert r.json()["error"]["code"] == "validation_error"
+
+
+def test_preferences_and_profile_are_per_user(client, app, user):
+    client.patch(f"{API}/me/preferences", json={"aiUsesProfile": False})
+    client.patch(f"{API}/me", json={"riskTolerance": "aggressive"})
+    other = new_client(app)
+    register(other, email="sam@example.com", name="Sam")
+    assert other.get(f"{API}/me/preferences").json()["aiUsesProfile"] is True
+    assert other.get(f"{API}/auth/me").json()["riskTolerance"] is None
+
+
+def test_delete_account_ends_session_and_blocks_old_credentials(client, app, user):
+    r = client.delete(f"{API}/me")
+    assert r.status_code == 204 and r.content == b""
+    assert client.get(f"{API}/auth/me").status_code == 401
+    login = new_client(app).post(f"{API}/auth/login", json={"email": user["email"], "password": PASSWORD})
+    assert login.status_code == 401 and login.json()["error"]["code"] == "invalid_credentials"
+    # the email is free to register again, as a brand-new user
+    again = register(new_client(app), email=user["email"])
+    assert again.status_code == 201 and again.json()["id"] != user["id"]

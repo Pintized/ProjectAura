@@ -1,172 +1,127 @@
-"""Auth: frontend/docs/API_CONTRACT.md §1.6, §1.9, §3.1 (UC-AUTH-01/02, NFR-SEC-001)."""
-import re
-import time
-from datetime import timedelta
+from sqlalchemy import select
 
-import pyotp
-import pytest
+from app.models import Preference, Session, User
+from tests.conftest import PASSWORD, new_client, register
 
-from app.database import SessionLocal
-from app.models import AuthSession, User, utcnow
-from tests.conftest import CSRF, PASSWORD, register
-
-USER_KEYS = {"id", "email", "displayName", "createdAt", "onboardingComplete", "riskTolerance", "goals", "monthlyIncomeCents"}
-OFFSET_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
+API = "/api/v1"
 
 
-def set_cookie_header(response) -> str:
-    return response.headers.get("set-cookie", "")
-
-
-def test_register_returns_contract_user_and_secure_session_cookie(client):
-    r = register(client, email="Taylor@AuraTeam.io", display_name="  Taylor Test  ")
-    assert r.status_code == 201
-    body = r.json()
-    assert set(body) == USER_KEYS  # exact camelCase keys, nothing extra (no password material)
-    assert body["email"] == "taylor@aurateam.io"  # stored lowercased
-    assert body["displayName"] == "Taylor Test"  # trimmed
-    assert body["onboardingComplete"] is False
-    assert body["riskTolerance"] is None and body["goals"] == [] and body["monthlyIncomeCents"] is None
-    assert OFFSET_TIMESTAMP.match(body["createdAt"]), body["createdAt"]  # §1.4: must carry an offset
-
-    cookie = set_cookie_header(r).lower()
-    assert cookie.startswith("ae_session=")
-    for attribute in ("httponly", "secure", "samesite=lax", "path=/"):
-        assert attribute in cookie
-    assert client.get("/api/v1/auth/me").status_code == 200  # the cookie works
-
-
-def test_register_rejects_duplicate_email_case_insensitively(client):
-    register(client)
-    r = register(client, email="TAYLOR@aurateam.io")
-    assert r.status_code == 409
-    assert r.json() == {
-        "error": {
-            "code": "email_taken",
-            "message": "An account with this email already exists.",
-            "fieldErrors": {"email": ["An account with this email already exists."]},
-        }
-    }
-
-
-@pytest.mark.parametrize(
-    ("password", "message"),
-    [
-        ("Short1", "Use at least 10 characters"),
-        ("NoDigitsHere", "Include at least one number"),
-        ("1234567890", "Include at least one letter"),
-        ("a1" * 65, "Use at most 128 characters"),
-    ],
-)
-def test_register_enforces_password_policy_with_friendly_messages(client, password, message):
-    r = register(client, password=password)
-    assert r.status_code == 422
-    error = r.json()["error"]
-    assert error["code"] == "validation_error"
-    assert error["fieldErrors"]["password"] == [message]
-
-
-def test_register_validates_name_and_email_with_camel_case_field_keys(client):
-    r = client.post("/api/v1/auth/register", json={"displayName": "   ", "email": "not-an-email", "password": PASSWORD})
-    assert r.status_code == 422
-    field_errors = r.json()["error"]["fieldErrors"]
-    assert field_errors["displayName"] == ["Enter your name"]
-    assert field_errors["email"] == ["Enter a valid email address"]
-
-
-def test_login_same_error_for_unknown_email_and_wrong_password(client):
-    register(client)
-    client.cookies.clear()
-    wrong_password = client.post("/api/v1/auth/login", json={"email": "taylor@aurateam.io", "password": "WrongPass123"})
-    unknown_email = client.post("/api/v1/auth/login", json={"email": "nobody@aurateam.io", "password": "WrongPass123"})
-    expected = {"error": {"code": "invalid_credentials", "message": "Email or password is incorrect."}}
-    assert wrong_password.status_code == unknown_email.status_code == 401
-    assert wrong_password.json() == unknown_email.json() == expected
-    assert "set-cookie" not in wrong_password.headers
-
-
-def test_login_is_case_insensitive_and_starts_a_new_session(client):
-    register(client)
-    old_cookie = client.cookies.get("ae_session")
-    r = client.post("/api/v1/auth/login", json={"email": "TAYLOR@AURATEAM.IO", "password": PASSWORD})
-    assert r.status_code == 200
-    assert set(r.json()) == USER_KEYS
-    new_cookie = client.cookies.get("ae_session")
-    assert new_cookie and new_cookie != old_cookie
-    # The NEW cookie works...
-    me = client.get("/api/v1/auth/me")
-    assert me.status_code == 200 and me.json()["id"] == r.json()["id"]
-    # ...and the cookie that came in with the login was retired (no session fixation).
-    client.cookies.clear()
-    client.cookies.set("ae_session", old_cookie)
-    assert client.get("/api/v1/auth/me").status_code == 401
-
-
-def test_me_requires_a_session_and_uses_the_error_envelope(client):
-    r = client.get("/api/v1/auth/me")
+def test_me_without_session_is_401(client):
+    r = client.get(f"{API}/auth/me")
     assert r.status_code == 401
     assert r.json() == {"error": {"code": "unauthorized", "message": "Please sign in to continue."}}
 
 
-def test_logout_revokes_the_session_and_clears_the_cookie(client):
+def test_register_returns_user_shape_and_sets_cookie(client):
+    r = register(client, email="Jordan@Example.com")
+    assert r.status_code == 201
+    body = r.json()
+    assert set(body) == {"id", "email", "displayName", "createdAt", "onboardingComplete", "riskTolerance", "goals", "monthlyIncomeCents"}
+    assert body["email"] == "jordan@example.com"  # stored lowercased
+    assert body["onboardingComplete"] is False
+    assert body["riskTolerance"] is None and body["goals"] == [] and body["monthlyIncomeCents"] is None
+    assert body["createdAt"].endswith("Z")
+    assert "password" not in r.text.lower() and "hash" not in r.text.lower()
+    set_cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie and "samesite=lax" in set_cookie and "path=/" in set_cookie
+    assert client.get(f"{API}/auth/me").json()["id"] == body["id"]
+
+
+def test_session_cookie_is_secure_by_default(monkeypatch, app):
+    from app.config import get_settings
+
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+
+    c = TestClient(app, base_url="https://localhost", headers={"X-Requested-With": "commerce-dash"})
+    r = register(c)
+    assert "secure" in r.headers["set-cookie"].lower()
+
+
+def test_register_creates_default_preferences_and_hashes_password(client, db_session):
     register(client)
-    token = client.cookies.get("ae_session")
-    r = client.post("/api/v1/auth/logout")
+    user = db_session.scalar(select(User))
+    assert user.password_hash.startswith("$argon2id$")
+    assert PASSWORD not in user.password_hash
+    prefs = db_session.get(Preference, user.id)
+    assert (prefs.budget_alerts_enabled, prefs.ai_uses_profile, prefs.refresh_cadence) == (True, True, "daily")
+    # only a hash of the cookie value is stored as the session id
+    token = client.cookies.get("cd_session")
+    assert db_session.scalar(select(Session.id)) != token
+
+
+def test_duplicate_email_is_409_case_insensitive(client, app):
+    register(client, email="a@example.com")
+    r = register(new_client(app), email="A@EXAMPLE.COM")
+    assert r.status_code == 409
+    err = r.json()["error"]
+    assert err["code"] == "email_taken" and "email" in err["fieldErrors"]
+
+
+def test_register_validation(client):
+    r = client.post(f"{API}/auth/register", json={"displayName": "  ", "email": "nope", "password": "short"})
+    assert r.status_code == 422
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert set(err["fieldErrors"]) == {"displayName", "email", "password"}
+    # letter and digit rules
+    for bad in ("aaaaaaaaaaaa", "1234567890123"):
+        r = client.post(f"{API}/auth/register", json={"displayName": "A", "email": "b@example.com", "password": bad})
+        assert r.status_code == 422 and "password" in r.json()["error"]["fieldErrors"]
+
+
+def test_login_wrong_password_and_unknown_email_look_identical(client, app):
+    register(client)
+    other = new_client(app)
+    wrong = other.post(f"{API}/auth/login", json={"email": "jordan@example.com", "password": "wrong-password-1"})
+    unknown = other.post(f"{API}/auth/login", json={"email": "ghost@example.com", "password": "wrong-password-1"})
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+    assert wrong.json()["error"] == {"code": "invalid_credentials", "message": "Email or password is incorrect."}
+    assert "set-cookie" not in wrong.headers
+
+
+def test_login_is_case_insensitive_and_starts_a_new_session(client, app):
+    register(client)
+    other = new_client(app)
+    r = other.post(f"{API}/auth/login", json={"email": "JORDAN@example.com", "password": PASSWORD})
+    assert r.status_code == 200
+    assert other.get(f"{API}/auth/me").status_code == 200
+    assert other.cookies.get("cd_session") != client.cookies.get("cd_session")
+
+
+def test_logout_ends_session_and_is_safe_without_one(client, app):
+    register(client)
+    r = client.post(f"{API}/auth/logout")
     assert r.status_code == 204 and r.content == b""
-    assert "ae_session=" in set_cookie_header(r) and "max-age=0" in set_cookie_header(r).lower()
-    # Even if a copy of the old cookie is replayed, the server-side session is gone.
-    client.cookies.set("ae_session", token)
-    assert client.get("/api/v1/auth/me").status_code == 401
+    assert client.get(f"{API}/auth/me").status_code == 401
+    assert new_client(app).post(f"{API}/auth/logout").status_code == 204
 
 
-def test_logout_succeeds_without_a_session(client):
-    assert client.post("/api/v1/auth/logout").status_code == 204
-
-
-def test_expired_sessions_are_rejected(client):
+def test_logout_invalidates_the_token_server_side(client, app):
     register(client)
-    with SessionLocal() as db:
-        for row in db.query(AuthSession).all():
-            row.expires_at = utcnow() - timedelta(seconds=1)
-        db.commit()
-    assert client.get("/api/v1/auth/me").status_code == 401
+    token = client.cookies.get("cd_session")
+    client.post(f"{API}/auth/logout")
+    replay = new_client(app)
+    replay.cookies.set("cd_session", token)
+    assert replay.get(f"{API}/auth/me").status_code == 401
 
 
-def test_session_tokens_are_stored_hashed(client):
+def test_expired_and_idle_sessions_return_401(client, db_session):
+    from datetime import timedelta
+
+    from app.db import utcnow
+
     register(client)
-    token = client.cookies.get("ae_session")
-    with SessionLocal() as db:
-        stored = [row.token_hash for row in db.query(AuthSession).all()]
-    assert token not in stored and all(len(h) == 64 for h in stored)
+    row = db_session.scalar(select(Session))
+    row.last_seen_at = utcnow() - timedelta(hours=25)  # past the 24 h idle limit
+    db_session.commit()
+    assert client.get(f"{API}/auth/me").status_code == 401
+    assert db_session.scalar(select(Session)) is None  # cleaned up
 
-
-def test_passwords_are_hashed_with_bcrypt_sha256(client):
-    register(client)
-    with SessionLocal() as db:
-        user = db.query(User).one()
-    assert user.password_hash.startswith("$bcrypt-sha256$") and PASSWORD not in user.password_hash
-
-
-def test_mfa_enroll_verify_then_login_requires_the_code(client):
-    register(client)
-    enroll = client.post("/api/v1/auth/mfa/enroll")
-    assert enroll.status_code == 200 and set(enroll.json()) == {"secret", "otpauthUrl"}
-    secret = enroll.json()["secret"]
-    bad = client.post("/api/v1/auth/mfa/verify", json={"code": "000000"})
-    assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_mfa_code"
-    assert client.post("/api/v1/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now()}).status_code == 204
-
-    client.cookies.clear()
-    creds = {"email": "taylor@aurateam.io", "password": PASSWORD}
-    missing = client.post("/api/v1/auth/login", json=creds)
-    assert missing.status_code == 401 and missing.json()["error"]["code"] == "mfa_required"
-    wrong = client.post("/api/v1/auth/login", json={**creds, "mfaCode": "000000"})
-    assert wrong.status_code == 401 and wrong.json()["error"]["code"] == "invalid_mfa_code"
-    # The code used to turn MFA on was already spent: replaying it is refused.
-    replay = client.post("/api/v1/auth/login", json={**creds, "mfaCode": pyotp.TOTP(secret).now()})
-    assert replay.status_code == 401 and replay.json()["error"]["code"] == "invalid_mfa_code"
-    # The next time step's code (within the allowed drift) works, once.
-    next_code = pyotp.TOTP(secret).at(time.time() + 30)
-    assert client.post("/api/v1/auth/login", json={**creds, "mfaCode": next_code}).status_code == 200
-    client.cookies.clear()
-    assert client.post("/api/v1/auth/login", json={**creds, "mfaCode": next_code}).status_code == 401
+    register(client, email="b@example.com")
+    row = db_session.scalar(select(Session))
+    row.expires_at = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+    assert client.get(f"{API}/auth/me").status_code == 401

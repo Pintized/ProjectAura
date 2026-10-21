@@ -1,41 +1,30 @@
+"""CSRF header check (API contract section 1.7).
+
+Every state-changing request must carry `X-Requested-With: commerce-dash`. A form on another
+site cannot set that header, and a cross-origin fetch that sets it needs a CORS preflight,
+which the CORS policy refuses for unknown origins.
 """
-HTTP middleware. Order matters (see main.py): CORS is outermost so EVERY
-response, including 403s and 500s, carries CORS headers and the browser can
-read the error envelope instead of reporting a network error.
-"""
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 
-from app.config import settings
-from app.errors import envelope, log, unexpected_error_response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-_STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+from app.errors import error_response
+
+CSRF_HEADER = b"x-requested-with"
+CSRF_VALUE = b"commerce-dash"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-class CsrfHeaderMiddleware(BaseHTTPMiddleware):
-    """
-    §1.7: state-changing /api/v1 requests must send `X-Requested-With: aura-economics`.
-    An HTML form on another site can't set custom headers, and a cross-origin fetch
-    that tries triggers a CORS preflight that our policy refuses. Running as
-    middleware means the check happens before the body is even parsed.
-    """
+class CsrfHeaderMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-    async def dispatch(self, request: Request, call_next):
-        if (
-            request.method in _STATE_CHANGING
-            and request.url.path.startswith("/api/")
-            and request.headers.get("x-requested-with") != settings.csrf_header_value
-        ):
-            return envelope(403, "csrf_failed", "This request was blocked for your security. Reload the page and try again.")
-        return await call_next(request)
-
-
-class CatchUnexpectedErrorsMiddleware(BaseHTTPMiddleware):
-    """Turns any unhandled exception into the 500 envelope, inside the CORS layer."""
-
-    async def dispatch(self, request: Request, call_next):
-        try:
-            return await call_next(request)
-        except Exception:
-            log.exception("Unhandled error on %s %s", request.method, request.url.path)
-            return unexpected_error_response()
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
+            headers = dict(scope["headers"])
+            if headers.get(CSRF_HEADER) != CSRF_VALUE:
+                response = error_response(
+                    403, "csrf_failed", "This request was blocked because it did not come from the Commerce Dash app."
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)

@@ -1,0 +1,138 @@
+# Backend task log
+
+Scope: build the FastAPI service under `/api/v1` described by `frontend/docs/API_CONTRACT.md`. Work was done in phases, and each phase
+ended with a checkpoint that had to pass before the next began. Results below are from the runs recorded at the time.
+
+## Checkpoints
+
+| # | Checkpoint | Gate | Result |
+| --- | --- | --- | --- |
+| 0 | Environment | Dependencies install with pinned versions; app imports | Passed |
+| 1 | Foundation and auth | CSRF, CORS, error envelope, sessions, registration/login/logout | 19 tests passed |
+| 2 | Profile and preferences | Onboarding state, preferences, account deletion | 29 tests passed (cumulative) |
+| 3 | Linking and sync | Exchange, encrypted tokens, import, unlink, refresh, outage handling | 52 tests passed (cumulative) |
+| 4 | Finance | Transactions, summary, investments, budgets, 95% threshold | 99 tests passed (cumulative) |
+| 5 | Plan and assistant | Masking, profile gating, grounding, failure preservation | 135 tests passed (cumulative) |
+| 6 | Contract conformance | Every response from the running server parsed by the frontend's zod schemas | 38 of 38 checks passed |
+| 7 | Startup without providers | Real app, no Plaid or generator keys; production misconfiguration refused | Passed |
+| 8 | Final | Scheduled job, provider-client tests, full suite with deprecation warnings as errors | 170 tests passed |
+| 9 | Real Plaid sandbox | Real server and real Plaid sandbox with your keys: link, import, refresh | Linking, 10 accounts, transactions, holdings and refresh worked; findings below |
+| 10 | Follow-up work | Card-payment rule, follow-up refresh, real Plaid Link in the frontend | 182 backend tests passed; frontend link tests 19 passed |
+
+The contract check was itself sanity-tested: the frontend schemas were fed snake_case keys, float cents, a naive timestamp and a missing
+nullable key, and rejected all four, so a pass is meaningful.
+
+Problems found by the checkpoints and fixed:
+
+- In-memory test database gave every connection its own empty database (connection pooling); fixed with a shared connection.
+- A test arithmetic slip (portfolio total) and several tests that seeded spending before creating a budget, which cached a tip early. Fixed in the tests; the code was right.
+- Prompt data included a `riskTolerance: null` key when the profile was switched off. It is now omitted entirely.
+- Unlinking one account of a multi-account institution would have been undone by the next refresh. Unlinked accounts are now remembered per connection and skipped.
+
+## Task 1: Service, models and storage
+
+- [x] FastAPI app factory under `/api/v1` with a health route and generated docs (`app/main.py`)
+- [x] Settings with startup safety checks: exact CORS origins only; production requires an encryption key and secure cookies (`app/config.py`)
+- [x] Database engine, foreign keys enforced on SQLite, timezone-aware UTC datetime type (`app/db.py`)
+- [x] Tables for users, sessions, preferences, bank connections, accounts, transactions, holdings, investment snapshots, budgets, cached budget tips, plans and chat messages (`app/models.py`)
+- [x] Money stored as integer cents (64-bit) throughout
+- [x] camelCase request and response models, strict integer cents, strict enums (`app/schemas.py`)
+- [x] Deleting a user cascades to all their rows at the database level
+
+## Task 2: Authentication and profile
+
+- [x] Registration (email stored lowercased, duplicate check case-insensitive, race-safe), login, logout, session lookup
+- [x] Argon2id password hashing; equal message and similar timing for unknown email and wrong password
+- [x] httpOnly, SameSite=Lax session cookie, `Secure` configurable; only a hash of the token is stored; new session on every sign-in; idle and absolute expiry
+- [x] Profile update (display name, risk tolerance, goals, monthly income, onboarding state); explicit null allowed only for income
+- [x] Preferences read and partial update returning the full object
+- [x] Account deletion: removes all data, disconnects Plaid connections after the data is gone, clears the cookie
+
+## Task 3: Plaid linking and sync
+
+- [x] Link token creation and public-token exchange (`app/routers/accounts.py`)
+- [x] Access tokens encrypted at rest with key rotation support; never returned or logged (`app/security.py`)
+- [x] Plaid REST client returning plain records; exact decimal-to-cents conversion; error classification (`app/services/plaid_client.py`)
+- [x] Import of accounts, transactions (incremental, cursor-based, with removals) and holdings; two-phase sync so a failed fetch writes nothing (`app/services/sync.py`)
+- [x] Category, account-type and asset-class mapping; sign flipped to the app's convention (`app/services/categorize.py`)
+- [x] Manual category edits survive re-syncs
+- [x] Refresh with last-known-good behaviour: outage marks accounts stale and keeps data; login-required marks accounts error; error accounts are not touched
+- [x] Unlink one account (removes its transactions and holdings; removes the connection after its last account; clears performance history after the last investment account)
+- [x] A failure after the token exchange disconnects the new Plaid connection so nothing is orphaned
+- [x] Scheduled daily refresh honouring the cadence preference (`app/jobs.py`)
+- [x] Placeholder in the frontend (`PlaidLinkUnavailable.tsx`) intentionally left as is; the backend side of the flow is ready
+
+## Task 4: Finance features
+
+- [x] Transaction list: account, category, search (case-insensitive over description and merchant, wildcard-safe), inclusive date range, newest-first with id tie-break, clamped pagination, camelCase query names
+- [x] Category edit: all 13 categories, marks the transaction as user-set, flows into summary and budgets immediately
+- [x] Summary: balances, net worth, income and spending for 7d/30d/90d/12m windows, spending by category, six-month cash flow, 26 weekly net-worth points rebuilt from balances
+- [x] Investments: total, allocation ratios, holdings, weekly performance from recorded snapshots
+- [x] Budgets: create, list by month, update, delete; one per category; limit must be a positive whole number of cents (422 with the field name, nothing written); spent, ratio and level computed per month
+- [x] 95% warning and 100% exceeded levels using integer arithmetic
+- [x] Budget tips cached per month and numbers; model failure never fails a budget request; one failure skips the rest of the request and pauses briefly (`app/services/finance.py`, `budget_tips.py`)
+
+## Task 5: Plan and assistant
+
+- [x] Masked, aggregated context builder, the only data sent to the generator (`app/services/context.py`)
+- [x] Plan: numbers and structure computed on the server (savings goal, spending adjustment, investment comment, steps ordered by goals); wording generated, validated, retried once; replaces the old plan only on success (`app/services/plan.py`)
+- [x] Assistant: recent turns sent as conversation, user text kept out of the instruction prompt, both messages saved together or not at all (`app/services/assistant.py`)
+- [x] Required disclaimer on every generated output
+- [x] Generated figures checked against supplied data; text promising that the app moves money is rejected
+- [x] Profile answers shared only while `aiUsesProfile` is on; when off, income is estimated from deposits and step order is the default
+- [x] Failure behaviour: previous plan kept, chat history unchanged, `503 llm_unavailable`; with no linked accounts the assistant replies normally
+- [x] Model and prompt version recorded on each plan
+
+## Task 6: Contract and security
+
+- [x] Error envelope for validation, domain, routing and unexpected errors; field errors keyed by camelCase request field
+- [x] CSRF header check on POST/PATCH/DELETE (`csrf_failed`, 403), run before authentication
+- [x] CORS: exact origin, credentials, the contract's methods and headers; unknown origins refused; CORS headers present on error responses
+- [x] Per-user isolation on every resource, with 404 for other users' ids
+- [x] Dates `YYYY-MM-DD`, months `YYYY-MM`, timestamps UTC with `Z`
+- [x] Live contract check script (`contract/check.mts`) and the server it runs against (`tests/contract_server.py`)
+- [x] README with setup, configuration, Plaid steps and behaviour notes
+
+## Decisions
+
+| Question | Decision |
+| --- | --- |
+| CSRF rejection code (contract open question 3) | `csrf_failed`, status 403 |
+| Which "today" (open question 4) | Current UTC date for ranges, months and the current month |
+| Plaid account with no mask (open question 1) | Not imported. A placeholder would break the 2-4 character rule |
+| Unlinking an institution (open question 6) | The connection is removed at Plaid after its last account is unlinked |
+| Loan and non-USD accounts | Skipped. The contract has no loan type and only allows USD |
+| Plan error order | If the generator is switched off, 503 comes before 409 (contract order). Otherwise 409 is checked before calling it, to avoid a pointless call |
+| Plan vs chat figure checks | Plan text may only use supplied figures. Chat may also use sums and differences of two supplied figures, since users ask open-ended questions |
+| Refresh across several banks | Each connection is refreshed on its own; reachable ones update, unreachable ones go stale, and the call returns 503 if any failed |
+
+## Not done, and not verified
+
+- **Real providers were not exercised.** There were no Plaid or generator credentials in this environment. Both clients are tested against stand-in transports shaped like the real responses; a first run against the Plaid sandbox and a real key is still needed.
+- **The Plaid Link popup has not been tried in a real browser.** Its logic is covered by tests that stand in for Plaid's window, but the popup itself needs a manual run with `npm run dev:http`.
+- No login rate limiting or lockout, password reset, or MFA (contract section 8, item 7).
+- No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.
+- The sums-and-differences allowance in chat makes the figure check weak for small dollar amounts. It is a safety net, not proof.
+- No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.
+- A plan that needs its one retry can take two generator calls, so worst-case latency can exceed the 15 s p95 target.
+- Cool-down state for budget tips is per process.
+- Net-worth history holds investment value flat before the first recorded snapshot rather than inventing history.
+
+## Task 7: Findings from the real Plaid sandbox, and follow-up work
+
+Running the real server against Plaid's sandbox (First Platypus Bank) imported 10 accounts, 49 transactions and 13 holdings, and refreshed
+cleanly. Three things only real data showed:
+
+- [x] **Card payments counted as spending.** Plaid labels lines such as "AUTOMATIC PAYMENT - THANK YOU" as a generic loan payment, so a $2,078 payment landed in `other` spending. Loan-payment lines whose wording says they pay a card now count as transfers. Genuine loan payments (for example a student loan) stay as spending (`app/services/categorize.py`).
+- [x] **Only part of the history arrived at linking.** Plaid delivers older transactions shortly after the first import (17 of 49 were present at first). The server now schedules one more pull for that bank a few seconds after linking (`POST_LINK_REFRESH_DELAY_SECONDS`). A failure of that pull is logged and changes nothing, so it never marks fresh accounts stale (`app/services/sync.py`).
+- [ ] **Holdings total differs from investment balances** ($25,446 against $23,953 in the sandbox data). This is how the sandbox reports each; left as is.
+
+Frontend:
+
+- [x] Real Plaid Link replaces the "coming soon" dialog: link token, Plaid's window, public-token exchange, success and error states with Try again (`frontend/src/features/accounts/link/PlaidLinkDialog.tsx`). Only the public token and the institution's id and name are sent to the API.
+- [x] The dialog is hidden while Plaid's window is open so a modal focus trap cannot steal focus from it; Plaid opens a moment after, so focus ends up in Plaid's window.
+- [x] Loaded on demand, so Plaid's library is not in the main bundle, and the demo sandbox strings are confirmed absent from the real-backend build.
+- [x] Shared step pieces (heading, actions, success view) moved to `linkParts.tsx` and used by both the simulated sandbox dialog and the real one.
+- [x] Tests for the real flow replace the old "coming soon" test: token request, exchange payload, success, closing, Plaid error, token failure, exchange failure, already linked, script load failure, missing token or institution. Two deliberate breakages (an extra field in the exchange request; the dialog staying open over Plaid) were each caught.
+
+Not caused by this work: seven frontend tests already fail on this machine at the original commit (a Windows path bug in `tokens.test.ts`, and timeouts in some dashboard and app-shell tests).

@@ -94,7 +94,7 @@ You have three ways to set them:
 What changes in http mode:
 
 - The "Demo data" badge, the demo-account shortcut, and Settings → Demo controls are hidden.
-- "Link institution" shows a "coming soon" dialog until real Plaid Link is wired in. The plan is in the TODO in [`src/features/accounts/link/PlaidLinkUnavailable.tsx`](src/features/accounts/link/PlaidLinkUnavailable.tsx).
+- "Link institution" opens the real Plaid Link ([`src/features/accounts/link/PlaidLinkDialog.tsx`](src/features/accounts/link/PlaidLinkDialog.tsx)). The backend needs Plaid sandbox keys in `backend/.env`; without them linking shows "We couldn’t start a secure connection". Use Plaid's sandbox login `user_good` / `pass_good`.
 - The backend must allow CORS from `http://localhost:5173` with credentials, use an httpOnly session cookie, check the `X-Requested-With` header, and use the standard error envelope. See [API contract §1](docs/API_CONTRACT.md#1-conventions).
 
 **The real backend lives in [`../backend/`](../backend/).** It implements sign-up, sign-in/out, profile, preferences, and account deletion. Start it with `uvicorn app.main:app --reload` (see [backend/README.md](../backend/README.md)), then run `npm run dev:http`. Pages it doesn't serve yet (accounts, transactions, budgets, AI) show their "couldn't load" state. The live contract test (`src/api/contract.live.test.ts`, [contract §7](docs/API_CONTRACT.md#7-verifying-a-backend-against-this-contract)) checks the backend against this frontend's schemas.
