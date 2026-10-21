@@ -136,3 +136,16 @@ Frontend:
 - [x] Tests for the real flow replace the old "coming soon" test: token request, exchange payload, success, closing, Plaid error, token failure, exchange failure, already linked, script load failure, missing token or institution. Two deliberate breakages (an extra field in the exchange request; the dialog staying open over Plaid) were each caught.
 
 Not caused by this work: seven frontend tests already fail on this machine at the original commit (a Windows path bug in `tokens.test.ts`, and timeouts in some dashboard and app-shell tests).
+
+## Task 8: Merge with `integration/frontend-backend` (2026-10-21, Kalvin)
+
+This backend replaced the interim auth-only backend on that branch, which was PR #2. Ported from it:
+
+- [x] **Product renamed to Aura Economics.** Cookie `ae_session`, CSRF value `aura-economics`, default database `aura_economics.db`, logger names, the API title, the Plaid Link `client_name`, and the generator prompts.
+- [x] **Sign-in and registration throttling** (`app/ratelimit.py`): `429 too_many_attempts` with `Retry-After`, as the contract already listed.
+- [x] **Two-step sign-in (TOTP)**, an extension in contract §3.1, from Phase 1: enroll, verify, and `mfaCode` at sign-in. Codes are single-use, claimed with a conditional `UPDATE`. A lockout follows repeated failures. The secret is encrypted with `TOKEN_ENCRYPTION_KEY`, which closes the interim backend's known gap of storing TOTP secrets unencrypted.
+- [x] **Startup refuses a database missing columns**, instead of failing on every request.
+- [x] **The password rule and messages match the frontend form** (found by the frontend's live contract test).
+
+Checks: 203 backend tests; `contract/check.mts` 38 of 38; the frontend's live contract test passes; frontend 359 tests. Each new protection was mutation-checked: removing it fails a test.
+

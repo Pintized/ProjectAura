@@ -15,10 +15,12 @@
 | Path | Status | What's there |
 | --- | --- | --- |
 | [`frontend/`](frontend/) | In progress | React + TypeScript app. Runs on its own against a built-in mock backend, or against the real backend. Start with [`frontend/README.md`](frontend/README.md). |
-| [`backend/`](backend/) | In progress | FastAPI service. Implements the **account part** of [`frontend/docs/API_CONTRACT.md`](frontend/docs/API_CONTRACT.md): register, sign in/out, profile, preferences, account deletion. Financial features come next. Start with [`backend/README.md`](backend/README.md). |
+| [`backend/`](backend/) | In progress | FastAPI service built by Alex. Implements **all of** [`frontend/docs/API_CONTRACT.md`](frontend/docs/API_CONTRACT.md): accounts and sign-in (with optional two-step codes), profile, real Plaid linking (sandbox), transactions, summary, investments, budgets, the AI plan, and the assistant. Start with [`backend/README.md`](backend/README.md). |
 | `Project Charter.docx` | | Despite its name, this is the **project scope document** ("Personal Finance & Banking App — Project Scope Document"), not the charter. See [Requirement documents](#requirement-documents). |
 
-The frontend and backend meet in **one place**: the API contract. The frontend's schemas ([`frontend/src/api/schemas.ts`](frontend/src/api/schemas.ts)) are its source of truth, and [`frontend/docs/API_CONTRACT.md`](frontend/docs/API_CONTRACT.md) is the human-readable version for the backend team. ### Try it
+The frontend and backend meet in **one place**: the API contract. The frontend's schemas ([`frontend/src/api/schemas.ts`](frontend/src/api/schemas.ts)) are its source of truth, and [`frontend/docs/API_CONTRACT.md`](frontend/docs/API_CONTRACT.md) is the human-readable version for the backend team.
+
+### Try it
 
 **Frontend only** (every page, with fabricated data):
 
@@ -28,14 +30,14 @@ npm install
 npm run dev     # http://localhost:5173. Use the "Use the demo account" button on the login page.
 ```
 
-**Frontend + real backend** (accounts are real; pages the backend doesn't serve yet show "couldn't load"):
+**Frontend + real backend** (real accounts; bank linking needs Plaid sandbox keys, and the AI features need an Anthropic key):
 
 ```bash
-# terminal 1
+# terminal 1 (Python 3.13)
 cd backend
-python -m venv venv && source venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env               # then set DATABASE_URL=sqlite:///./dev.db for local testing
+python3.13 -m venv .venv && source .venv/bin/activate     # Windows: py -3.13 -m venv .venv; .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env               # then fill in TOKEN_ENCRYPTION_KEY, and PLAID_* / ANTHROPIC_API_KEY if you have them
 uvicorn app.main:app --reload      # http://localhost:8000
 
 # terminal 2
@@ -43,7 +45,7 @@ cd frontend
 npm run dev:http                   # http://localhost:5173, talks to the backend
 ```
 
-Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent.
+Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent. **Keys stay in `backend/.env`**, which git ignores. Never commit Plaid or Anthropic keys; share them privately.
 
 ## Requirement documents
 

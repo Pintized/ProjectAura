@@ -6,6 +6,8 @@ the `{ "error": { code, message, fieldErrors } }` envelope, httpOnly session coo
 
 What was built and how it was verified is recorded in [`docs/TASKS.md`](docs/TASKS.md).
 
+> Built by Alex Ghasemi. Merged with the `integration/frontend-backend` branch on 2026-10-21. That merge renamed the product to **Aura Economics** (formerly Commerce Dash): the cookie is now `ae_session` and the CSRF value `aura-economics`. It also added sign-in throttling and two-step sign-in (see *Behaviour worth knowing*).
+
 ## Quick start (Windows PowerShell)
 
 ```powershell
@@ -14,6 +16,16 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 copy .env.example .env          # then edit .env (see Configuration)
+uvicorn app.main:app --reload   # http://localhost:8000  (interactive docs at /docs)
+```
+
+On macOS or Linux:
+
+```bash
+cd backend
+python3.13 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # then edit .env (see Configuration)
 uvicorn app.main:app --reload   # http://localhost:8000  (interactive docs at /docs)
 ```
 
@@ -41,6 +53,9 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` | none, `sandbox` | Plaid credentials. Without them, linking returns `503 aggregator_unavailable`. |
 | `PLAID_PRODUCTS`, `PLAID_OPTIONAL_PRODUCTS` | `transactions`, `investments` | Products requested in the link token. |
 | `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
+| `LOGIN_MAX_FAILURES`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS` | `10`, `50`, `900` | Wrong passwords allowed per (IP, email) and per IP in the window before `429 too_many_attempts`. |
+| `REGISTER_MAX_PER_IP`, `REGISTER_WINDOW_SECONDS` | `20`, `3600` | Registrations allowed per IP in the window. |
+| `MFA_ISSUER_NAME`, `MFA_MAX_FAILURES`, `MFA_LOCKOUT_SECONDS` | `Aura Economics`, `5`, `900` | The name authenticator apps show; wrong two-step codes before a lockout, and its length. |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS` | none, `claude-sonnet-5-5`, `12` | Text-generation provider for the plan, budget tips and assistant. Without a key those return `503 llm_unavailable`; everything else works. |
 
 Generate an encryption key:
@@ -80,7 +95,7 @@ python -m app.jobs refresh
 ## Tests and checks
 
 ```powershell
-pytest                                        # 182 tests, no network, no keys needed
+pytest                                        # 203 tests, no network, no keys needed
 python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
 node --experimental-strip-types contract/check.mts   # terminal 2: validates every response with the frontend's zod schemas
 ```
@@ -101,6 +116,7 @@ app/
   deps.py            current user, session cookie helpers
   middleware.py      CSRF header check
   jobs.py            scheduled refresh
+  ratelimit.py       in-memory sign-in and registration throttling
   routers/           auth, profile, accounts, transactions, summary, budgets, insights, assistant
   services/
     plaid_client.py  Plaid REST access -> plain records
@@ -113,6 +129,7 @@ app/
     budget_tips.py   tips for budgets at 95%+
     grounding.py     shared rules, figure checking
     llm.py           text-generation gateway
+    mfa.py           two-step sign-in codes (TOTP)
 tests/               pytest suite and test doubles
 contract/check.mts   live contract check
 ```
@@ -121,6 +138,10 @@ contract/check.mts   live contract check
 
 - **Dates:** "today", months and ranges use the current UTC date everywhere.
 - **Sessions:** the cookie holds a random token; only its SHA-256 is stored. Sign-in always issues a new session. Sessions end after 24 hours idle or 14 days total.
+- **Throttling:** too many wrong passwords per (IP, email) or per IP, or too many registrations per IP, return `429 too_many_attempts` with `Retry-After`. Unknown and known emails count the same way, so this reveals nothing about which accounts exist. The counters are in memory, which is fine for one server process; behind several, move them to Redis or the reverse proxy.
+- **Two-step sign-in (contract §3.1 extension):** `POST /auth/mfa/enroll` returns a secret and an `otpauth://` URL, and `POST /auth/mfa/verify` turns it on and signs out other browsers. Sign-in then needs `mfaCode`. Codes are single-use, even when two sign-ins race. Five wrong codes lock it for 15 minutes. The secret is encrypted with `TOKEN_ENCRYPTION_KEY`. The frontend has no MFA screen yet.
+- **Password rule:** the same as the frontend's form, with the same messages (10–128 characters, a letter and a number, no control characters).
+- **Old databases:** `create_all` never alters existing tables, so startup refuses a database that is missing columns and says how to fix it. For local SQLite, delete the file.
 - **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
 - **Failures keep data:** a failed refresh marks accounts `stale` and keeps balances, transactions and timestamps. A failed plan keeps the previous plan. A failed chat saves neither message. Budgets never fail because of the generator.
 - **What the generator sees:** only the masked, aggregated summary built in `services/context.py` (contract section 6.1). Account names, masks, institution names, ids, email, surname and bank credentials are never included; profile answers are included only while `aiUsesProfile` is on.
@@ -133,4 +154,8 @@ contract/check.mts   live contract check
 | 403 | `csrf_failed` | State-changing request without `X-Requested-With: aura-economics` (contract open question 3). |
 | 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
 | 405 | `method_not_allowed` | Wrong method for a known path. |
+| 429 | `too_many_attempts` | Sign-in or registration throttled, or two-step sign-in locked. Carries `Retry-After`. |
+| 401 | `mfa_required`, `invalid_mfa_code` | Sign-in for a user with two-step sign-in on: no code, or a wrong or reused code. |
+| 400 / 409 | `invalid_mfa_code`, `mfa_not_enrolled` / `mfa_already_enabled` | `POST /auth/mfa/verify` and `/auth/mfa/enroll`. |
+| 503 | `mfa_unavailable` | Two-step secrets can't be encrypted or read (no usable `TOKEN_ENCRYPTION_KEY`). |
 | 500 | `internal_error` | Unexpected failure. Details are logged, never returned. |

@@ -2,7 +2,7 @@
 
 This is the agreement between the Aura Economics frontend (formerly *Commerce Dash*) and the FastAPI backend (backend owner: **Alex**). It describes every endpoint the frontend calls, the exact JSON it expects, and every error code it understands.
 
-> **Implementation status (2026-10-21):** [`backend/`](../../backend/) implements §1 and §3.1–3.2 (auth, profile, preferences), plus a TOTP MFA extension (§3.1). This is checked by `backend/tests` and by the live contract test in [§7](#7-verifying-a-backend-against-this-contract). §3.3–3.8 (accounts, transactions, summary, budgets, AI) are still served only by the mock.
+> **Implementation status (2026-10-21):** [`backend/`](../../backend/) (built by Alex) implements **all of §1 and §3**: auth, profile and preferences, accounts and real Plaid linking, transactions, summary, investments, budgets, the plan, and the assistant. It also has the two-step sign-in extension (§3.1). Two live checks run against it: [`backend/contract/check.mts`](../../backend/contract/check.mts), with 38 checks across every endpoint, and the frontend's `src/api/contract.live.test.ts` ([§7](#7-verifying-a-backend-against-this-contract)). The mock still serves every endpoint in mock mode.
 
 Everything here is taken from the frontend code. Three files are the real source of truth:
 
@@ -207,13 +207,13 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 400 | `invalid_public_token` | `POST /link/exchange` | The Plaid public token is invalid or expired. (The mock accepts only tokens that start with `public-sandbox-`.) |
 | 400 | `unknown_institution` | `POST /link/exchange` | `institutionId` isn't a supported institution. The real backend accepts Plaid institution ids (`ins_…`). |
 | 400 | `no_supported_accounts` | `POST /link/exchange` | The institution linked, but none of its accounts can be shown (for example none has a usable mask). Nothing is stored. Backend only; the mock never sends it. |
-| 403 | `csrf_failed` | Every `POST`, `PATCH`, `PUT`, `DELETE` | Missing or wrong `X-Requested-With` header ([§1.7](#17-csrf-mitigation)). Backend only. |
 | 401 | `unauthorized` | Every endpoint marked **Auth: yes** | No valid session. Mock message: "Please sign in to continue." |
 | 401 | `invalid_credentials` | `POST /auth/login` | Unknown email **or** wrong password. Use the same message for both, so accounts can't be discovered. |
 | 401 | `mfa_required` | `POST /auth/login` | *(MFA extension)* The user turned on two-step sign-in and no `mfaCode` was sent. Includes `fieldErrors.mfaCode`. |
 | 401 | `invalid_mfa_code` | `POST /auth/login` | *(MFA extension)* The `mfaCode` was wrong. Includes `fieldErrors.mfaCode`. (`POST /auth/mfa/verify` returns the same code with status **400**.) |
 | 400 | `mfa_not_enrolled` | `POST /auth/mfa/verify` | *(MFA extension)* Verify was called before enroll. |
 | 403 | `csrf_failed` | Every `POST`/`PATCH`/`PUT`/`DELETE` | The `X-Requested-With: aura-economics` header was missing or wrong ([§1.7](#17-csrf-mitigation)). Checked before the body is read, so it comes before any 401 or 422. |
+| 503 | `mfa_unavailable` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify`, `POST /auth/login` | *(MFA extension)* The server can't encrypt or read two-step secrets because `TOKEN_ENCRYPTION_KEY` is missing or wrong. For sign-in, this only happens for users who turned MFA on. |
 | 409 | `mfa_already_enabled` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify` | *(MFA extension)* Two-step sign-in is already on. Enrolling again is refused, so a session alone can't switch the second factor off or replace it. |
 | 429 | `too_many_attempts` | `POST /auth/login`, `POST /auth/register` | Throttled. Sign-in: 10 wrong passwords per (IP, email), or 50 per IP, in 15 minutes; after the right password, 5 wrong MFA codes lock MFA for 15 minutes. Registration: 20 per IP per hour. Sends a `Retry-After` header (seconds). Message: "Too many attempts. Wait a few minutes and try again." |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
@@ -335,7 +335,8 @@ Create an account and sign the user in.
 
 - `POST /auth/mfa/enroll` (auth): `200 { secret, otpauthUrl }`. Show `otpauthUrl` as a QR code. MFA stays **off** until verified. Returns `409 mfa_already_enabled` once MFA is on.
 - `POST /auth/mfa/verify` (auth): body `{ code }` → `204`. This turns MFA on and **signs out every other browser**. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `409 mfa_already_enabled`.
-- Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2). After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`).
+- Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2), even when two sign-ins race with the same code. After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`).
+- The secret is stored encrypted with `TOKEN_ENCRYPTION_KEY`, like bank access tokens. Without a usable key, these endpoints return `503 mfa_unavailable`.
 - Once MFA is on, `POST /auth/login` also needs **`mfaCode`** (optional in `LoginInput`). Without it: `401 mfa_required`. Wrong: `401 invalid_mfa_code`. These 401s don't sign anyone out, because the frontend only treats `401 unauthorized` as a lost session.
 
 ### 3.2 Profile and preferences
@@ -925,12 +926,16 @@ When the LLM fails, times out, or is switched off, respond `503` with `code: "ll
 
 The frontend validates **every** 2xx response against `schemas.ts`, so pointing it at your backend works as a contract test.
 
-**Automated:** [`src/api/contract.live.test.ts`](../src/api/contract.live.test.ts) runs the frontend's real client and schemas against a running backend: register → me → profile → preferences → logout → login → errors → delete. It's skipped unless enabled:
+**Automated,** two checks. Both drive a running backend over HTTP and validate every response with `schemas.ts`:
+
+- [`backend/contract/check.mts`](../../backend/contract/check.mts) covers **every endpoint** (38 checks), including outages, isolation between users, and deletion. It runs against `tests/contract_server.py`, which uses stand-ins for Plaid and the LLM, so no keys are needed.
+- [`src/api/contract.live.test.ts`](../src/api/contract.live.test.ts) runs the frontend's real API client: register → me → profile → preferences → logout → login → errors (including the exact validation wording) → delete. It's skipped unless enabled.
 
 ```bash
-cd backend && uvicorn app.main:app --port 8765          # terminal 1
-cd frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:8765/api/v1 \
-  VITE_CONTRACT_LIVE=1 npx vitest run src/api/contract.live.test.ts   # terminal 2
+cd backend && python -m tests.contract_server          # terminal 1: listens on 127.0.0.1:8765
+node --experimental-strip-types contract/check.mts     # terminal 2, from backend/ (Node 22.18+)
+cd ../frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://127.0.0.1:8765/api/v1 \
+  VITE_CONTRACT_LIVE=1 npx vitest run src/api/contract.live.test.ts
 ```
 
 **Manually,** in the browser:
@@ -973,10 +978,10 @@ cd frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:8765/api/v1
 
 These came up while writing this document. None of them blocks starting work, but each needs a decision.
 
-1. **Plaid masks.** *Partly resolved 2026-10-07:* the schema now accepts 2–4 **alphanumeric** characters, matching what Plaid sends. Plaid's `mask` can still be `null`. The backend should decide how to handle that (e.g. omit the account, or send a placeholder such as `"••"` after agreeing a schema change with the frontend).
+1. **Plaid masks.** *Resolved 2026-10-21:* the schema accepts 2–4 **alphanumeric** characters, matching what Plaid sends. The backend **does not import** an account whose `mask` is `null` or unusable. If none of an institution's accounts can be shown, linking returns `400 no_supported_accounts`.
 2. **`status: "error"` (relink needed)** is in the contract, but the mock never produces it and there is no relink endpoint yet. Plaid's "update mode" would need a link token for an existing item. The frontend already handles `error` with a page-level "A connection needs attention" alert on the Dashboard, Budgets, Accounts, and Transactions pages. Until a relink endpoint exists, the way to relink is to unlink the institution and link it again.
 3. **CSRF rejection code.** *Resolved 2026-10-21:* `403 csrf_failed` ([§1.7](#17-csrf-mitigation)).
 4. **Which "today"?** *Resolved for the backend:* the current UTC date is used for ranges, months, and "current month". The mock still uses the browser's local date, so around midnight the two can differ by a day.
 5. **AI context vs. what users are told.** *Resolved 2026-10-07:* §6.1 now has a "merchant names" row (the largest recent purchases and the subscriptions the mock's chat answers use), and the Settings page lists every §6.1 row. Keep the two in sync.
-6. **Unlinking an institution.** The API removes one account at a time. When a user removes the last account of an institution, the backend should probably also remove the Plaid item and delete its access token.
-7. **Not in this contract yet:** password reset and MFA (Scope FR18), the audit log (Scope NFR7, backend-only), and the scheduled daily refresh behind `refreshCadence` (backend job). The client never retries a refresh on its own. The stale-data banner promises a later check only when `refreshCadence` is `daily`; for `manual` it asks the user to press Try again. Plan export (Scope FR13) is handled in the browser through print / save as PDF.
+6. **Unlinking an institution.** *Resolved 2026-10-21:* the API removes one account at a time. When the last account of an institution is removed, the backend also removes the connection at Plaid and deletes its access token.
+7. **Not in this contract yet:** password reset, an MFA screen in the frontend (Scope FR18; the backend side is the §3.1 extension), and the audit log (Scope NFR7, backend-only). The scheduled daily refresh behind `refreshCadence` exists as a backend job (`backend/app/jobs.py`). The client never retries a refresh on its own. The stale-data banner promises a later check only when `refreshCadence` is `daily`; for `manual` it asks the user to press Try again. Plan export (Scope FR13) is handled in the browser through print / save as PDF.
