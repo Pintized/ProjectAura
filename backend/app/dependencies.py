@@ -1,36 +1,19 @@
 """
-Shared FastAPI dependencies, chiefly get_current_user for protected routes.
+Shared FastAPI dependencies: the signed-in user. (The CSRF check lives in
+app/middleware.py so it runs before the request body is parsed.)
 """
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from app.auth.security import decode_access_token
+from app.auth import sessions
+from app.config import settings
 from app.database import get_db
+from app.errors import ApiError
 from app.models import User
 
-bearer_scheme = HTTPBearer(auto_error=False)
 
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    unauthorized = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-    if credentials is None:
-        raise unauthorized
-
-    payload = decode_access_token(credentials.credentials)
-    if payload is None:
-        raise unauthorized
-
-    user = db.get(User, payload.get("sub"))
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    user = sessions.user_for_token(db, request.cookies.get(settings.session_cookie_name))
     if user is None:
-        raise unauthorized
-
+        raise ApiError(401, "unauthorized", "Please sign in to continue.")
     return user

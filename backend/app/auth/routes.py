@@ -1,162 +1,184 @@
 """
-Auth endpoints: signup, login, token refresh, logout, MFA enroll/verify.
+Auth endpoints (frontend/docs/API_CONTRACT.md §3.1): register, login, logout,
+the signed-in user, and TOTP MFA (an extension to the contract).
 
-Covers Phase 1 of backend-build-plan.md. Everything here is read/write on
-`users` and `refresh_tokens` only — no financial data touched yet.
+Sessions are httpOnly cookies (§1.6). Passwords use bcrypt_sha256 (NFR-SEC-001).
+Sign-in and registration are throttled, and MFA codes are locked out after
+repeated failures and can't be replayed.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.mfa import generate_mfa_secret, get_otpauth_url, verify_totp_code
-from app.auth.security import (
-    create_access_token,
-    create_refresh_token_value,
-    hash_password,
-    verify_password,
-)
+from app.auth import sessions
+from app.auth.mfa import generate_mfa_secret, get_otpauth_url, match_totp_step
+from app.auth.security import hash_password, verify_and_upgrade
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
-from app.models import RefreshToken, User
-from app.schemas import (
-    LoginRequest,
-    MFAEnrollResponse,
-    MFAVerifyRequest,
-    RefreshRequest,
-    SignupRequest,
-    TokenResponse,
-    UserResponse,
-)
+from app.errors import ApiError
+from app.models import Preferences, User, as_aware_utc, utcnow
+from app.ratelimit import limiter
+from app.schemas import LoginInput, MfaEnrollOut, MfaVerifyInput, RegisterInput, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-
-def _as_aware_utc(dt: datetime) -> datetime:
-    """
-    SQLite (used in local/dev) drops tzinfo on round-trip even for
-    DateTime(timezone=True) columns; Postgres preserves it. Normalize here
-    so expiry comparisons work correctly against either backend.
-    """
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+EMAIL_TAKEN = "An account with this email already exists."
+TOO_MANY = "Too many attempts. Wait a few minutes and try again."
+BAD_CODE = "That code didn’t work. Check your authenticator app and try again."
 
 
-def _issue_tokens(user: User, db: Session) -> TokenResponse:
-    access_token = create_access_token(user.id)
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
-    refresh_value = create_refresh_token_value()
-    refresh_row = RefreshToken(
-        user_id=user.id,
-        token=refresh_value,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
+
+def _too_many(retry_after: int) -> ApiError:
+    return ApiError(429, "too_many_attempts", TOO_MANY, headers={"Retry-After": str(retry_after)})
+
+
+@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterInput, request: Request, response: Response, db: Session = Depends(get_db)):
+    """UC-AUTH-01 / FR-AUTH-001: create the account, default preferences, and a session."""
+    ip_key = f"register:{_client_ip(request)}"
+    wait = limiter.retry_after(ip_key, settings.register_max_per_ip, settings.register_window_seconds)
+    if wait:
+        raise _too_many(wait)
+    limiter.hit(ip_key, settings.register_window_seconds)
+
+    if db.query(User).filter(User.email == payload.email).first():
+        raise ApiError(409, "email_taken", EMAIL_TAKEN, {"email": [EMAIL_TAKEN]})
+
+    user = User(
+        email=payload.email,
+        display_name=payload.display_name,
+        password_hash=hash_password(payload.password),
+        goals=[],
+        preferences=Preferences(),
     )
-    db.add(refresh_row)
-    db.commit()
-
-    return TokenResponse(access_token=access_token, refresh_token=refresh_value)
-
-
-@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def signup(payload: SignupRequest, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.email == payload.email).first()
-    if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
-
-    user = User(email=payload.email, password_hash=hash_password(payload.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # two sign-ups with the same email at the same moment
+        db.rollback()
+        raise ApiError(409, "email_taken", EMAIL_TAKEN, {"email": [EMAIL_TAKEN]}) from None
     db.refresh(user)
 
-    return _issue_tokens(user, db)
+    sessions.end_session(db, request.cookies.get(settings.session_cookie_name))
+    sessions.start_session(db, user, response)
+    return user
 
 
-@router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    unauthorized = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password"
+@router.post("/login", response_model=UserOut)
+def login(payload: LoginInput, request: Request, response: Response, db: Session = Depends(get_db)):
+    """
+    UC-AUTH-02. The same 401 for an unknown email and a wrong password, so
+    accounts can't be probed. Wrong passwords are throttled per (IP, email) and
+    per IP. The throttle is keyed by attempts, not by whether the email exists,
+    so it reveals nothing either.
+    """
+    ip = _client_ip(request)
+    pair_key, ip_key = f"login:{ip}:{payload.email}", f"login-ip:{ip}"
+    window = settings.login_window_seconds
+    wait = limiter.retry_after(pair_key, settings.login_max_failures, window) or limiter.retry_after(
+        ip_key, settings.login_max_failures_per_ip, window
     )
+    if wait:
+        raise _too_many(wait)
 
     user = db.query(User).filter(User.email == payload.email).first()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise unauthorized
+    ok, new_hash = verify_and_upgrade(payload.password, user.password_hash if user else None)
+    if user is None or not ok:
+        limiter.hit(pair_key, window)
+        limiter.hit(ip_key, window)
+        raise ApiError(401, "invalid_credentials", "Email or password is incorrect.")
+    limiter.reset(pair_key)
+    if new_hash:  # upgrade an older hash scheme now that we have the plaintext
+        user.password_hash = new_hash
+        db.commit()
 
     if user.mfa_enabled:
-        if not payload.mfa_code:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="MFA code required",
-            )
-        if not verify_totp_code(user.mfa_secret, payload.mfa_code):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA code")
+        _check_login_mfa(user, payload.mfa_code, db)
 
-    return _issue_tokens(user, db)
+    # A fresh session on every sign-in; retire whatever cookie came in (no session fixation).
+    sessions.end_session(db, request.cookies.get(settings.session_cookie_name))
+    sessions.start_session(db, user, response)
+    return user
 
 
-@router.post("/refresh", response_model=TokenResponse)
-def refresh(payload: RefreshRequest, db: Session = Depends(get_db)):
-    invalid = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+def _check_login_mfa(user: User, code: str | None, db: Session) -> None:
+    """Only reached with the right password, so only its holder can trigger the lockout."""
+    now = utcnow()
+    if user.mfa_locked_until and as_aware_utc(user.mfa_locked_until) > now:
+        raise _too_many(int((as_aware_utc(user.mfa_locked_until) - now).total_seconds()) + 1)
+    if not code:
+        message = "Enter the 6-digit code from your authenticator app."
+        raise ApiError(401, "mfa_required", message, {"mfaCode": [message]})
 
-    token_row = db.query(RefreshToken).filter(RefreshToken.token == payload.refresh_token).first()
-    if not token_row or token_row.revoked:
-        raise invalid
+    step = match_totp_step(user.mfa_secret or "", code, last_step=user.mfa_last_step)
+    if step is None:
+        user.mfa_failed_count += 1
+        if user.mfa_failed_count >= settings.mfa_max_failures:
+            user.mfa_failed_count = 0
+            user.mfa_locked_until = now + timedelta(seconds=settings.mfa_lockout_seconds)
+        db.commit()
+        raise ApiError(401, "invalid_mfa_code", BAD_CODE, {"mfaCode": [BAD_CODE]})
 
-    if _as_aware_utc(token_row.expires_at) < datetime.now(timezone.utc):
-        raise invalid
-
-    # Rotate: revoke the used refresh token and issue a new pair. This limits
-    # the blast radius if a refresh token is ever stolen/replayed.
-    token_row.revoked = True
+    user.mfa_failed_count = 0
+    user.mfa_locked_until = None
+    user.mfa_last_step = step  # this code (and older ones) can't be replayed
     db.commit()
-
-    user = db.get(User, token_row.user_id)
-    if not user:
-        raise invalid
-
-    return _issue_tokens(user, db)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(payload: RefreshRequest, db: Session = Depends(get_db)):
-    token_row = db.query(RefreshToken).filter(RefreshToken.token == payload.refresh_token).first()
-    if token_row:
-        token_row.revoked = True
-        db.commit()
-    return None
+def logout(request: Request, db: Session = Depends(get_db)):
+    """Succeeds even without a session (§3.1), so a stale tab can always sign out."""
+    sessions.end_session(db, request.cookies.get(settings.session_cookie_name))
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    sessions.clear_cookie(response)
+    return response
 
 
-@router.get("/me", response_model=UserResponse)
+@router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@router.post("/mfa/enroll", response_model=MFAEnrollResponse)
+@router.post("/mfa/enroll", response_model=MfaEnrollOut)
 def mfa_enroll(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """
-    Generates a new TOTP secret and returns the otpauth:// URL for the user
-    to scan into an authenticator app. MFA is not enabled until /mfa/verify
-    succeeds with a real code from that app.
+    Generates a pending TOTP secret and the otpauth:// URL to show as a QR code.
+    MFA turns on only after /mfa/verify succeeds. Once MFA is on, enrolling again
+    is refused: otherwise anyone holding the session could switch the second
+    factor off or replace it without the password or a current code.
     """
+    if current_user.mfa_enabled:
+        raise ApiError(409, "mfa_already_enabled", "Two-step sign-in is already on.")
     secret = generate_mfa_secret()
     current_user.mfa_secret = secret
-    current_user.mfa_enabled = False
+    current_user.mfa_last_step = None
     db.commit()
-
-    return MFAEnrollResponse(secret=secret, otpauth_url=get_otpauth_url(current_user.email, secret))
+    return MfaEnrollOut(secret=secret, otpauth_url=get_otpauth_url(current_user.email, secret))
 
 
 @router.post("/mfa/verify", status_code=status.HTTP_204_NO_CONTENT)
 def mfa_verify(
-    payload: MFAVerifyRequest,
+    payload: MfaVerifyInput,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if current_user.mfa_enabled:
+        raise ApiError(409, "mfa_already_enabled", "Two-step sign-in is already on.")
     if not current_user.mfa_secret:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA not enrolled")
-
-    if not verify_totp_code(current_user.mfa_secret, payload.code):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid code")
-
+        raise ApiError(400, "mfa_not_enrolled", "Set up two-step sign-in first.")
+    step = match_totp_step(current_user.mfa_secret, payload.code)
+    if step is None:
+        raise ApiError(400, "invalid_mfa_code", BAD_CODE, {"code": [BAD_CODE]})
     current_user.mfa_enabled = True
+    current_user.mfa_last_step = step
     db.commit()
-    return None
+    # Turning on a second factor signs out every OTHER browser.
+    sessions.end_other_sessions(db, current_user, request.cookies.get(settings.session_cookie_name))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
