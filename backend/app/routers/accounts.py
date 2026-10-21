@@ -14,7 +14,7 @@ from app.deps import current_user
 from app.errors import ApiError, not_found
 from app.models import Account, InvestmentSnapshot, PlaidItem, User
 from app.schemas import AccountList, ExchangeInput, ExchangeResult, LinkTokenOut, RefreshResult
-from app.security import decrypt_secret, encrypt_secret
+from app.security import ConfigError, decrypt_secret, encrypt_secret
 from app.services.plaid_client import PlaidError, PlaidGateway, get_plaid
 from app.services.sync import apply_snapshot, fetch_snapshot, followup_refresh, refresh_user
 
@@ -49,8 +49,18 @@ def list_accounts(user: User = Depends(current_user), db: DbSession = Depends(ge
     return {"items": _user_accounts(db, user.id)}
 
 
+def _require_token_storage() -> None:
+    """Fail before the user goes through Plaid Link if a linked bank couldn't be stored (no usable encryption key)."""
+    try:
+        encrypt_secret("probe")
+    except ConfigError:
+        log.error("TOKEN_ENCRYPTION_KEY is missing or invalid; bank linking is unavailable")
+        raise ApiError(503, "aggregator_unavailable", "Bank linking isn’t set up on this server yet.") from None
+
+
 @router.post("/link/token", response_model=LinkTokenOut)
 def create_link_token(user: User = Depends(current_user), plaid: PlaidGateway = Depends(get_plaid)):
+    _require_token_storage()
     try:
         token, expires_at = plaid.create_link_token(user.id)
     except PlaidError:
@@ -77,7 +87,7 @@ def exchange_public_token(
     if already_linked(body.institution_id):
         raise _already_linked(name)
 
-    encrypt_secret("probe")  # fail before touching Plaid if tokens can't be stored (misconfiguration)
+    _require_token_storage()  # fail before touching Plaid if tokens can't be stored (misconfiguration)
 
     try:
         access_token, plaid_item_id = plaid.exchange_public_token(body.public_token)
@@ -142,7 +152,10 @@ def unlink_account(
 
     token_to_revoke = None
     if db.scalar(select(Account.id).where(Account.item_id == item.id).limit(1)) is None:
-        token_to_revoke = decrypt_secret(item.access_token_encrypted)
+        try:
+            token_to_revoke = decrypt_secret(item.access_token_encrypted)
+        except ConfigError:  # still remove it here; the connection may need removing from the Plaid dashboard
+            log.warning("Could not decrypt a bank token while unlinking; skipping its revocation at Plaid")
         db.delete(item)
     if was_investment and db.scalar(select(Account.id).where(Account.user_id == user.id, Account.type == "investment").limit(1)) is None:
         db.execute(delete(InvestmentSnapshot).where(InvestmentSnapshot.user_id == user.id))

@@ -53,6 +53,14 @@ class Settings(BaseSettings):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
+    @field_validator("plaid_env", mode="before")
+    @classmethod
+    def _plaid_env(cls, value):
+        value = str(value).strip().lower()
+        if value not in ("sandbox", "production"):  # Plaid's old "development" environment no longer exists
+            raise ValueError("PLAID_ENV must be sandbox or production")
+        return value
+
     @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", mode="after")
     @classmethod
     def _blank_is_none(cls, value):
@@ -79,6 +87,12 @@ class Settings(BaseSettings):
                     "TOKEN_ENCRYPTION_KEY is not a valid Fernet key. Generate one with: "
                     'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
                 ) from None
+        if self.plaid_configured and not self.token_encryption_key:
+            raise RuntimeError(
+                "PLAID_CLIENT_ID and PLAID_SECRET are set, but TOKEN_ENCRYPTION_KEY is not, so linked banks couldn't be "
+                "stored. Generate a key with: "
+                'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+            )
         if "*" in self.cors_origins:
             raise RuntimeError("CORS_ORIGINS must list exact origins; a wildcard cannot be combined with credentials.")
         if self.is_production:

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DbSession
 from app.db import session_factory, utcnow
 from app.errors import ApiError
 from app.models import Account, Holding, InvestmentSnapshot, PlaidItem, Preference, Transaction
-from app.security import decrypt_secret
+from app.security import ConfigError, decrypt_secret
 from app.services.categorize import map_account_type, map_asset_class, map_category
 from app.services.plaid_client import PlaidError, PlaidGateway, RawAccount, RawHolding, RawTransaction, TransactionDelta
 
@@ -111,11 +111,13 @@ def apply_snapshot(db: DbSession, item: PlaidItem, snapshot: ItemSnapshot, now: 
 
 
 def _apply_transactions(db: DbSession, item: PlaidItem, delta: TransactionDelta, accounts: dict[str, Account]) -> None:
-    if delta.removed:
+    carried = _carry_pending_into_posted(db, item, delta, accounts)
+    removed = [plaid_id for plaid_id in delta.removed if plaid_id not in carried]
+    if removed:
         db.execute(
             delete(Transaction).where(
                 Transaction.user_id == item.user_id,
-                Transaction.plaid_transaction_id.in_(delta.removed),
+                Transaction.plaid_transaction_id.in_(removed),
             )
         )
     rows = {
@@ -134,6 +136,35 @@ def _apply_transactions(db: DbSession, item: PlaidItem, delta: TransactionDelta,
             row.category_source = "auto"
         _fill_transaction(row, raw)
     item.transactions_cursor = delta.next_cursor
+
+
+def _carry_pending_into_posted(db: DbSession, item: PlaidItem, delta: TransactionDelta, accounts: dict[str, Account]) -> set[str]:
+    """When a pending charge posts, Plaid removes the pending transaction and adds the posted one under a new id that
+    names it in pending_transaction_id. Moving the pending row onto the new id keeps its id and a category the user
+    chose (Scope FR5). Returns the pending ids that were carried over, so they aren't deleted."""
+    if not delta.removed:
+        return set()
+    pending = {
+        t.plaid_transaction_id: t
+        for t in db.scalars(
+            select(Transaction).where(Transaction.user_id == item.user_id, Transaction.plaid_transaction_id.in_(delta.removed))
+        )
+    }
+    carried: set[str] = set()
+    for raw in delta.added:
+        row = pending.get(raw.pending_transaction_id or "")
+        account = accounts.get(raw.plaid_account_id)
+        if row is None or account is None or row.account_id != account.id:
+            continue
+        already_there = db.scalar(
+            select(Transaction.id).where(Transaction.account_id == account.id, Transaction.plaid_transaction_id == raw.plaid_transaction_id)
+        )
+        if already_there:
+            continue
+        row.plaid_transaction_id = raw.plaid_transaction_id
+        carried.add(raw.pending_transaction_id)
+    db.flush()
+    return carried
 
 
 def _fill_transaction(row: Transaction, raw: RawTransaction) -> None:
@@ -204,7 +235,14 @@ def refresh_item(db: DbSession, plaid: PlaidGateway, item: PlaidItem, now: datet
     if accounts and all(a.status == "error" for a in accounts):
         return False  # needs relinking; a refresh can't repair it
     try:
-        snapshot = fetch_snapshot(plaid, decrypt_secret(item.access_token_encrypted), item.transactions_cursor)
+        access_token = decrypt_secret(item.access_token_encrypted)
+    except ConfigError:  # the encryption key changed: only linking the bank again can fix it
+        log.warning("A bank token can't be decrypted with TOKEN_ENCRYPTION_KEY; its accounts need relinking")
+        for a in accounts:
+            a.status = "error"
+        return False
+    try:
+        snapshot = fetch_snapshot(plaid, access_token, item.transactions_cursor)
     except PlaidError as exc:
         if exc.kind == "login_required":
             for a in accounts:

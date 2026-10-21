@@ -17,9 +17,8 @@ from app.config import Settings, get_settings
 
 log = logging.getLogger("aura_economics.plaid")
 
-BASE_URLS = {
+BASE_URLS = {  # Plaid retired its separate Development environment in 2024
     "sandbox": "https://sandbox.plaid.com",
-    "development": "https://development.plaid.com",
     "production": "https://production.plaid.com",
 }
 
@@ -56,6 +55,7 @@ class RawTransaction:
     pending: bool
     category_primary: str | None
     category_detailed: str | None
+    pending_transaction_id: str | None = None  # on a posted transaction: the pending one it replaces
 
 
 @dataclass
@@ -112,14 +112,14 @@ class PlaidHttpClient:
     def __init__(self, settings: Settings, http: httpx.Client | None = None):
         self._settings = settings
         self._http = http or httpx.Client(
-            base_url=BASE_URLS.get(settings.plaid_env, BASE_URLS["sandbox"]),
+            base_url=BASE_URLS[settings.plaid_env],  # validated in Settings
             timeout=settings.plaid_timeout_seconds,
             headers={"PLAID-CLIENT-ID": settings.plaid_client_id or "", "PLAID-SECRET": settings.plaid_secret or ""},
         )
 
     @property
     def environment(self) -> str:
-        return self._settings.plaid_env if self._settings.plaid_env in BASE_URLS else "sandbox"
+        return self._settings.plaid_env
 
     def _post(self, path: str, body: dict) -> dict:
         try:
@@ -211,6 +211,7 @@ class PlaidHttpClient:
             pending=bool(t.get("pending")),
             category_primary=pfc.get("primary"),
             category_detailed=pfc.get("detailed"),
+            pending_transaction_id=t.get("pending_transaction_id"),
         )
 
     def get_holdings(self, access_token: str) -> list[RawHolding]:
