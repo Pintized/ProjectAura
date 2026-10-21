@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, create_engine, event
+from sqlalchemy import DateTime, create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
@@ -52,6 +52,18 @@ def make_engine(url: str) -> Engine:
             cursor.close()
 
     return engine
+
+
+def missing_columns(engine: Engine) -> list[str]:
+    """Columns the models define but an existing table lacks. `create_all` never alters existing tables, so a
+    database created by an older version would otherwise fail on every request that touches them."""
+    inspector = inspect(engine)
+    missing: list[str] = []
+    for table in Base.metadata.sorted_tables:
+        if inspector.has_table(table.name):
+            have = {column["name"] for column in inspector.get_columns(table.name)}
+            missing += [f"{table.name}.{column.name}" for column in table.columns if column.name not in have]
+    return missing
 
 
 _engine: Engine | None = None

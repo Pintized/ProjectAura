@@ -11,23 +11,42 @@ log = logging.getLogger("aura_economics")
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str, field_errors: dict[str, list[str]] | None = None):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        field_errors: dict[str, list[str]] | None = None,
+        headers: dict[str, str] | None = None,
+    ):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
         self.field_errors = field_errors
+        self.headers = headers
 
 
-def error_response(status: int, code: str, message: str, field_errors: dict[str, list[str]] | None = None) -> JSONResponse:
+def error_response(
+    status: int,
+    code: str,
+    message: str,
+    field_errors: dict[str, list[str]] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
     error: dict = {"code": code, "message": message}
     if field_errors:
         error["fieldErrors"] = field_errors
-    return JSONResponse({"error": error}, status_code=status)
+    return JSONResponse({"error": error}, status_code=status, headers=headers)
 
 
 def unauthorized() -> ApiError:
     return ApiError(401, "unauthorized", "Please sign in to continue.")
+
+
+def too_many_attempts(retry_after: int) -> ApiError:
+    return ApiError(429, "too_many_attempts", "Too many attempts. Wait a few minutes and try again.",
+                    headers={"Retry-After": str(retry_after)})  # fmt: skip
 
 
 def not_found(message: str) -> ApiError:
@@ -45,7 +64,7 @@ def _clean(message: str) -> str:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def on_api_error(_: Request, exc: ApiError):
-        return error_response(exc.status, exc.code, exc.message, exc.field_errors)
+        return error_response(exc.status, exc.code, exc.message, exc.field_errors, exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def on_validation_error(_: Request, exc: RequestValidationError):

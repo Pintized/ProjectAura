@@ -30,6 +30,18 @@ class Settings(BaseSettings):
     # Seconds to wait before the extra refresh that picks up history Plaid delivers after linking. Negative disables it.
     post_link_refresh_delay_seconds: float = 15
 
+    # Sign-in throttling (in memory, per server process). Over a limit: 429 too_many_attempts with Retry-After.
+    login_max_failures: int = 10  # wrong passwords per (IP, email) per window
+    login_max_failures_per_ip: int = 50  # wrong passwords per IP per window, any email
+    login_window_seconds: int = 15 * 60
+    register_max_per_ip: int = 20  # registrations per IP per window
+    register_window_seconds: int = 60 * 60
+
+    # Two-step sign-in (TOTP). Secrets are encrypted with TOKEN_ENCRYPTION_KEY, like bank tokens.
+    mfa_issuer_name: str = "Aura Economics"  # the account name authenticator apps show
+    mfa_max_failures: int = 5  # wrong codes at sign-in before a lockout
+    mfa_lockout_seconds: int = 15 * 60
+
     anthropic_api_key: str | None = None
     llm_model: str = "claude-sonnet-5-5"
     llm_timeout_seconds: float = 12

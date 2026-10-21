@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from fastapi import Depends, Request, Response
+from sqlalchemy import delete
 from sqlalchemy.orm import Session as DbSession
 
 from app.config import Settings, get_settings
@@ -46,6 +47,15 @@ def end_session(db: DbSession, request: Request, settings: Settings) -> None:
         row = db.get(Session, session_id_for(token))
         if row:
             db.delete(row)
+
+
+def end_other_sessions(db: DbSession, request: Request, user: User, settings: Settings) -> None:
+    """Sign out every other browser of this user, keeping the current one."""
+    token = request.cookies.get(settings.cookie_name)
+    query = delete(Session).where(Session.user_id == user.id)
+    if token:
+        query = query.where(Session.id != session_id_for(token))
+    db.execute(query)
 
 
 def current_user(

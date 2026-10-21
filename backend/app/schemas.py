@@ -56,6 +56,17 @@ class RegisterInput(CamelModel):
 class LoginInput(CamelModel):
     email: EmailStr
     password: Annotated[str, Field(min_length=1, max_length=1024)]
+    # Extension to the contract: only needed by users who turned on two-step sign-in.
+    mfa_code: Annotated[str, Field(max_length=16)] | None = None
+
+
+class MfaEnrollOut(CamelModel):
+    secret: str
+    otpauth_url: str  # shown as a QR code by the client
+
+
+class MfaVerifyInput(CamelModel):
+    code: Annotated[str, Field(min_length=1, max_length=16)]
 
 
 class UpdateProfileInput(CamelModel):

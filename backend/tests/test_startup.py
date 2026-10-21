@@ -1,0 +1,27 @@
+"""Startup refuses a database created by an older version instead of failing on every request."""
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app import db as app_db
+from app.main import create_app
+
+
+def test_a_database_missing_new_columns_stops_startup_with_a_clear_message(tmp_path):
+    engine = app_db.init_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as conn:  # the users table as an older version created it
+        conn.execute(text("CREATE TABLE users (id VARCHAR(40) PRIMARY KEY, email VARCHAR(320))"))
+    assert "users.mfa_enabled" in app_db.missing_columns(engine)
+    with pytest.raises(RuntimeError, match="missing columns: .*users.mfa_enabled"):
+        with TestClient(create_app()):
+            pass
+    engine.dispose()
+
+
+def test_a_fresh_database_starts(tmp_path):
+    engine = app_db.init_engine(f"sqlite:///{tmp_path / 'new.db'}")
+    with TestClient(create_app()) as client:
+        assert client.get("/api/v1/health").json() == {"status": "ok"}
+    assert app_db.missing_columns(engine) == []
+    engine.dispose()

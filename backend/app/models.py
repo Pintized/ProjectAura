@@ -30,6 +30,13 @@ class User(Base):
     goals: Mapped[list] = mapped_column(JSON, default=list)
     monthly_income_cents: Mapped[int | None] = mapped_column(Cents, nullable=True)
 
+    # Two-step sign-in (TOTP). The secret is encrypted like bank tokens; mfa_last_step blocks replaying a used code.
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mfa_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    mfa_failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    mfa_locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
     preferences: Mapped["Preference"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
 
 

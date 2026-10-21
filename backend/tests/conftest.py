@@ -24,6 +24,7 @@ from app import db as app_db  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import Base  # noqa: E402
+from app.ratelimit import limiter  # noqa: E402
 from app.services.llm import get_llm  # noqa: E402
 from app.services.plaid_client import get_plaid  # noqa: E402
 from tests.fakes import FakeLLM, FakePlaid  # noqa: E402
@@ -45,6 +46,7 @@ def llm() -> FakeLLM:
 @pytest.fixture
 def app(plaid, llm):
     get_settings.cache_clear()
+    limiter.clear()  # throttling counters are per process; every test starts with none
     engine = app_db.init_engine("sqlite://")
     Base.metadata.create_all(engine)
     application = create_app()
