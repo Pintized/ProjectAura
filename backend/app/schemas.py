@@ -41,15 +41,22 @@ class CamelModel(BaseModel):
 class RegisterInput(CamelModel):
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
     email: EmailStr
-    password: Annotated[str, Field(min_length=10, max_length=128)]
+    password: str
 
     @field_validator("password")
     @classmethod
     def _password_policy(cls, value: str) -> str:
+        """The frontend's PasswordSchema, with the same messages, since they are shown next to the field."""
+        if len(value) < 10:
+            raise ValueError("Use at least 10 characters")
+        if len(value) > 128:
+            raise ValueError("Use at most 128 characters")
         if not re.search(r"[A-Za-z]", value):
             raise ValueError("Include at least one letter")
         if not re.search(r"\d", value):
             raise ValueError("Include at least one number")
+        if re.search(r"[\x00-\x1f\x7f]", value):
+            raise ValueError("Password can't contain control characters")
         return value
 
 

@@ -71,6 +71,20 @@ def test_register_validation(client):
         assert r.status_code == 422 and "password" in r.json()["error"]["fieldErrors"]
 
 
+def test_password_messages_match_the_frontend_form(client):
+    """The frontend shows fieldErrors next to the field, so they use its PasswordSchema wording."""
+    cases = {
+        "short1": "Use at least 10 characters",
+        "a1" * 65: "Use at most 128 characters",
+        "1234567890": "Include at least one letter",
+        "abcdefghij": "Include at least one number",
+        "abcdefghi1\x00": "Password can't contain control characters",
+    }
+    for password, message in cases.items():
+        r = client.post(f"{API}/auth/register", json={"displayName": "A", "email": "b@example.com", "password": password})
+        assert r.status_code == 422 and r.json()["error"]["fieldErrors"]["password"] == [message], password
+
+
 def test_login_wrong_password_and_unknown_email_look_identical(client, app):
     register(client)
     other = new_client(app)
