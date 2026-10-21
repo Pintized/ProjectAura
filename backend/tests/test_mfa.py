@@ -16,7 +16,7 @@ CREDS = {"email": "jordan@example.com", "password": PASSWORD}
 
 def enable_mfa(client) -> str:
     secret = client.post(f"{API}/auth/mfa/enroll").json()["secret"]
-    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now()}).status_code == 204
+    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 204
     return secret
 
 
@@ -34,9 +34,9 @@ def test_enroll_verify_then_sign_in_needs_a_fresh_code(client, user):
     assert enroll.status_code == 200 and set(enroll.json()) == {"secret", "otpauthUrl"}
     secret = enroll.json()["secret"]
     assert enroll.json()["otpauthUrl"].startswith("otpauth://totp/") and "issuer=Aura%20Economics" in enroll.json()["otpauthUrl"]
-    bad = client.post(f"{API}/auth/mfa/verify", json={"code": "000000"})
+    bad = client.post(f"{API}/auth/mfa/verify", json={"code": "000000", "password": PASSWORD})
     assert bad.status_code == 400 and error_code(bad) == "invalid_mfa_code" and "code" in bad.json()["error"]["fieldErrors"]
-    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now()}).status_code == 204
+    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 204
 
     client.cookies.clear()
     missing = client.post(f"{API}/auth/login", json=CREDS)
@@ -75,7 +75,7 @@ def test_enrolling_again_cannot_replace_or_switch_off_the_second_factor(client, 
     before = db_session.scalar(select(User)).mfa_secret_encrypted
     again = client.post(f"{API}/auth/mfa/enroll")
     assert again.status_code == 409 and error_code(again) == "mfa_already_enabled"
-    verify = client.post(f"{API}/auth/mfa/verify", json={"code": "123456"})
+    verify = client.post(f"{API}/auth/mfa/verify", json={"code": "123456", "password": PASSWORD})
     assert verify.status_code == 409 and error_code(verify) == "mfa_already_enabled"
     db_session.expire_all()
     user_row = db_session.scalar(select(User))
@@ -83,13 +83,14 @@ def test_enrolling_again_cannot_replace_or_switch_off_the_second_factor(client, 
 
 
 def test_verify_before_enroll_is_refused(client, user):
-    r = client.post(f"{API}/auth/mfa/verify", json={"code": "123456"})
+    r = client.post(f"{API}/auth/mfa/verify", json={"code": "123456", "password": PASSWORD})
     assert r.status_code == 400 and error_code(r) == "mfa_not_enrolled"
 
 
 def test_mfa_endpoints_need_a_session(client):
     assert client.post(f"{API}/auth/mfa/enroll").status_code == 401
-    assert client.post(f"{API}/auth/mfa/verify", json={"code": "123456"}).status_code == 401
+    assert client.post(f"{API}/auth/mfa/verify", json={"code": "123456", "password": PASSWORD}).status_code == 401
+    assert client.post(f"{API}/auth/mfa/disable", json={"code": "123456", "password": PASSWORD}).status_code == 401
 
 
 def test_turning_mfa_on_signs_out_other_browsers_only(client, app, user):
@@ -149,3 +150,102 @@ def test_a_code_claimed_by_a_concurrent_sign_in_is_refused(client, user, db_sess
     client.cookies.clear()
     r = client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": "123456"})
     assert r.status_code == 401 and error_code(r) == "invalid_mfa_code"
+
+
+def test_turning_mfa_on_needs_the_password_not_just_a_session(client, user, db_session):
+    secret = client.post(f"{API}/auth/mfa/enroll").json()["secret"]
+    r = client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": "wrong-password-1"})
+    assert r.status_code == 401 and error_code(r) == "invalid_credentials" and "password" in r.json()["error"]["fieldErrors"]
+    assert db_session.scalar(select(User)).mfa_enabled is False
+    assert client.get(f"{API}/auth/me").status_code == 200  # a wrong password here doesn't sign anyone out
+
+
+def test_wrong_passwords_when_changing_mfa_are_throttled(client, user, monkeypatch):
+    monkeypatch.setenv("LOGIN_MAX_FAILURES", "2")
+    get_settings.cache_clear()
+    secret = client.post(f"{API}/auth/mfa/enroll").json()["secret"]
+    for _ in range(2):
+        assert client.post(f"{API}/auth/mfa/verify", json={"code": "000000", "password": "wrong-password-1"}).status_code == 401
+    r = client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD})
+    assert r.status_code == 429 and error_code(r) == "too_many_attempts"
+    get_settings.cache_clear()
+
+
+def test_disable_needs_the_password_and_a_fresh_code(client, app, user, db_session, monkeypatch):
+    import types
+
+    import app.services.mfa as mfa_module
+
+    secret = enable_mfa(client)  # spends the current step
+    other = new_client(app)
+    assert other.post(f"{API}/auth/login", json={**CREDS, "mfaCode": next_code(secret)}).status_code == 200  # the next
+    wrong_pw = client.post(f"{API}/auth/mfa/disable", json={"code": "000000", "password": "wrong-password-1"})
+    assert wrong_pw.status_code == 401 and error_code(wrong_pw) == "invalid_credentials"
+    wrong_code = client.post(f"{API}/auth/mfa/disable", json={"code": "000000", "password": PASSWORD})
+    assert wrong_code.status_code == 400 and error_code(wrong_code) == "invalid_mfa_code"
+    replay = client.post(f"{API}/auth/mfa/disable", json={"code": next_code(secret), "password": PASSWORD})
+    assert replay.status_code == 400 and error_code(replay) == "invalid_mfa_code"  # already used by the other browser
+
+    later = time.time() + 30  # one step on, so a step newer than both used ones is within the allowed drift
+    monkeypatch.setattr(mfa_module, "time", types.SimpleNamespace(time=lambda: later))
+    fresh = pyotp.TOTP(secret).at(later + 30)
+    assert client.post(f"{API}/auth/mfa/disable", json={"code": fresh, "password": PASSWORD}).status_code == 204
+    db_session.expire_all()
+    row = db_session.scalar(select(User))
+    assert row.mfa_enabled is False and row.mfa_secret_encrypted is None
+    assert other.get(f"{API}/auth/me").status_code == 401  # other browsers are signed out
+    assert client.get(f"{API}/auth/me").status_code == 200
+    client.cookies.clear()
+    assert client.post(f"{API}/auth/login", json=CREDS).status_code == 200  # no code needed any more
+    off = client.post(f"{API}/auth/mfa/disable", json={"code": "123456", "password": PASSWORD})
+    assert off.status_code == 400 and error_code(off) == "mfa_not_enrolled"
+
+
+def test_a_sign_in_still_in_progress_when_mfa_turns_on_gets_no_usable_session(client, app, user, db_session):
+    """A password-only sign-in that read the account before MFA was turned on must not end up with a session."""
+    from fastapi import Response
+
+    from app.deps import start_session
+
+    stale = db_session.scalar(select(User))  # loaded before MFA is turned on, like a racing sign-in
+    db_session.expunge(stale)
+    enable_mfa(client)
+    response = Response()
+    start_session(db_session, response, stale, get_settings())
+    db_session.commit()
+    token = response.headers["set-cookie"].split(";")[0].split("=", 1)[1]
+    racer = new_client(app)
+    racer.cookies.set("ae_session", token)
+    assert racer.get(f"{API}/auth/me").status_code == 401
+    assert client.get(f"{API}/auth/me").status_code == 200  # the browser that turned MFA on stays signed in
+
+
+def test_codes_checked_together_cannot_exceed_the_attempt_limit(client, user, db_session):
+    """In-flight checks have already taken every attempt (count at the limit, no lock yet): the next check is refused."""
+    secret = enable_mfa(client)
+    row = db_session.scalar(select(User))
+    row.mfa_failed_count = 5
+    db_session.commit()
+    client.cookies.clear()
+    r = client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": next_code(secret)})  # even the right code
+    assert r.status_code == 429 and error_code(r) == "too_many_attempts"
+    db_session.expire_all()
+    assert db_session.scalar(select(User)).mfa_locked_until is not None
+
+
+def test_non_ascii_digits_are_a_wrong_code_not_a_crash(client, user):
+    enable_mfa(client)
+    client.cookies.clear()
+    for code in ("１２３４５６", "١٢٣٤٥٦"):
+        r = client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": code})
+        assert r.status_code == 401 and error_code(r) == "invalid_mfa_code"
+
+
+def test_a_malformed_encryption_key_makes_mfa_unavailable_not_broken(client, user, monkeypatch):
+    for bad in ("not-a-fernet-key", "abc,", ","):
+        monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", bad)
+        get_settings.cache_clear()
+        r = client.post(f"{API}/auth/mfa/enroll")
+        assert r.status_code == 503 and error_code(r) == "mfa_unavailable", bad
+    get_settings.cache_clear()
+

@@ -78,3 +78,59 @@ def test_a_throttled_response_is_readable_cross_origin(client, user):
     r = client.post(f"{API}/auth/login", json={"email": EMAIL, "password": PASSWORD}, headers={"Origin": "http://localhost:5173"})
     assert_throttled(r)
     assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_attempts_sent_together_cannot_exceed_the_limit():
+    """Check and count are one step, so 50 simultaneous attempts against a limit of 10 let exactly 10 through."""
+    import threading
+
+    from app.ratelimit import SlidingWindowLimiter
+
+    limiter, results, start = SlidingWindowLimiter(), [], threading.Barrier(50)
+
+    def attempt():
+        start.wait()
+        results.append(limiter.acquire("login:1.2.3.4:a@example.com", 10, 900))
+
+    threads = [threading.Thread(target=attempt) for _ in range(50)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(None) == 10 and all(wait and wait > 0 for wait in results if wait is not None)
+
+
+def test_expired_keys_are_swept_so_memory_stays_bounded(monkeypatch):
+    import app.ratelimit as ratelimit
+
+    clock = [1000.0]
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ratelimit, "_SWEEP_EVERY", 10)
+    limiter = ratelimit.SlidingWindowLimiter()
+    for i in range(9):
+        limiter.acquire(f"login:ip:user{i}@example.com", 10, window_s=60)
+    assert len(limiter) == 9
+    clock[0] += 61  # every window has passed
+    limiter.acquire("login:ip:new@example.com", 10, window_s=60)  # the 10th attempt triggers a sweep
+    assert len(limiter) == 1
+
+
+def test_release_gives_back_only_the_last_attempt():
+    from app.ratelimit import SlidingWindowLimiter
+
+    limiter = SlidingWindowLimiter()
+    for _ in range(3):
+        limiter.acquire("k", 3, 60)
+    assert limiter.acquire("k", 3, 60) is not None
+    limiter.release("k")
+    assert limiter.acquire("k", 3, 60) is None  # one slot back
+    assert limiter.acquire("k", 3, 60) is not None
+
+
+
+def test_correct_passwords_do_not_use_up_the_per_ip_limit(client, user, limits):
+    limits("LOGIN_MAX_FAILURES_PER_IP", 3)
+    for _ in range(5):  # a shared IP (an office, a campus) with people signing in correctly
+        client.cookies.clear()
+        assert login(client, password=PASSWORD).status_code == 200
+    assert login(client).status_code == 401  # a wrong password is still checked, not throttled

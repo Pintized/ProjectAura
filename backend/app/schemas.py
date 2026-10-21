@@ -161,6 +161,12 @@ class MfaEnrollOut(CamelModel):
 
 class MfaVerifyInput(CamelInput):
     code: Annotated[str, Field(min_length=1, max_length=16)]
+    password: str  # turning two-step sign-in on needs the password, not just a session
+
+
+class MfaDisableInput(CamelInput):
+    code: Annotated[str, Field(min_length=1, max_length=16)]
+    password: str
 
 
 MAX_MONTHLY_INCOME_CENTS = 100_000_000  # $1,000,000 a month; the frontend's cap (features/profile/profileOptions.ts)

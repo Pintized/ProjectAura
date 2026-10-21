@@ -36,6 +36,9 @@ class User(Base):
     mfa_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     mfa_failed_count: Mapped[int] = mapped_column(Integer, default=0)
     mfa_locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Bumped when two-step sign-in is turned on or off. A session made under an older value is no longer valid, even
+    # one whose sign-in was still in progress at that moment.
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
 
     preferences: Mapped["Preference"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
 
@@ -48,6 +51,7 @@ class Session(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    epoch: Mapped[int] = mapped_column(Integer, default=0)  # the user's session_epoch when this session started
 
 
 class Preference(Base):

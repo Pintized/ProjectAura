@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 from fastapi import Depends, Request, Response
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.config import Settings, get_settings
@@ -37,7 +37,7 @@ def start_session(db: DbSession, response: Response, user: User, settings: Setti
     token = new_session_token()
     now = utcnow()
     db.add(Session(id=session_id_for(token), user_id=user.id, created_at=now, last_seen_at=now,
-                   expires_at=now + timedelta(days=settings.session_max_days)))  # fmt: skip
+                   expires_at=now + timedelta(days=settings.session_max_days), epoch=user.session_epoch or 0))  # fmt: skip
     set_session_cookie(response, token, settings)
 
 
@@ -50,11 +50,17 @@ def end_session(db: DbSession, request: Request, settings: Settings) -> None:
 
 
 def end_other_sessions(db: DbSession, request: Request, user: User, settings: Settings) -> None:
-    """Sign out every other browser of this user, keeping the current one."""
+    """Sign out every other browser of this user, keeping the current one. Bumping the epoch also catches a sign-in
+    that is still in progress: its session is stamped with the old epoch and is refused on first use."""
+    db.flush()  # write the caller's pending changes first; the refresh below reloads the row
+    db.execute(update(User).where(User.id == user.id).values(session_epoch=User.session_epoch + 1))
+    db.refresh(user)
     token = request.cookies.get(settings.cookie_name)
     query = delete(Session).where(Session.user_id == user.id)
     if token:
-        query = query.where(Session.id != session_id_for(token))
+        keep = session_id_for(token)
+        query = query.where(Session.id != keep)
+        db.execute(update(Session).where(Session.id == keep).values(epoch=user.session_epoch))
     db.execute(query)
 
 
@@ -77,6 +83,10 @@ def current_user(
         raise unauthorized()
     user = db.get(User, row.user_id)
     if user is None:
+        raise unauthorized()
+    if row.epoch != user.session_epoch:  # started before two-step sign-in was turned on or off
+        db.delete(row)
+        db.commit()
         raise unauthorized()
     if now - row.last_seen_at >= _TOUCH_AFTER:
         row.last_seen_at = now

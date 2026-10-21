@@ -48,8 +48,10 @@ def _fernet() -> MultiFernet:
     raw = get_settings().token_encryption_key
     if not raw:
         raise ConfigError("TOKEN_ENCRYPTION_KEY is not set; bank access tokens cannot be stored.")
-    keys = [Fernet(k.strip().encode()) for k in raw.split(",") if k.strip()]
-    return MultiFernet(keys)
+    try:
+        return MultiFernet([Fernet(k.strip().encode()) for k in raw.split(",") if k.strip()])
+    except (ValueError, TypeError) as exc:  # a malformed key (binascii.Error is a ValueError) or no key at all
+        raise ConfigError("TOKEN_ENCRYPTION_KEY is not a valid Fernet key or comma-separated list of keys.") from exc
 
 
 def encrypt_secret(plain: str) -> str:

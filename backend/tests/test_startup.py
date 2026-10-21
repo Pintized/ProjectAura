@@ -25,3 +25,12 @@ def test_a_fresh_database_starts(tmp_path):
         assert client.get("/api/v1/health").json() == {"status": "ok"}
     assert app_db.missing_columns(engine) == []
     engine.dispose()
+
+
+def test_a_malformed_encryption_key_stops_startup(monkeypatch):
+    from app.config import Settings
+
+    with pytest.raises(RuntimeError, match="not a valid Fernet key"):
+        Settings(token_encryption_key="change-me-please").validate_for_startup()
+    Settings(token_encryption_key=None).validate_for_startup()  # unset is fine in development
+

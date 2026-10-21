@@ -25,7 +25,7 @@ def match_totp_step(secret: str, code: str | None, last_step: int | None = None,
     if not code:
         return None
     code = code.strip()
-    if not re.fullmatch(r"\d{6}", code):
+    if not re.fullmatch(r"[0-9]{6}", code):  # ASCII digits only: other digits can't match, and compare_digest needs ASCII
         return None
     totp = pyotp.TOTP(secret)
     current = int((time.time() if now is None else now) // totp.interval)

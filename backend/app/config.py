@@ -68,6 +68,17 @@ class Settings(BaseSettings):
 
     def validate_for_startup(self) -> None:
         """Refuse to run a process that would send credentials to every origin or store secrets unsafely."""
+        if self.token_encryption_key:
+            from cryptography.fernet import Fernet
+
+            try:
+                for key in [k.strip() for k in self.token_encryption_key.split(",") if k.strip()] or [""]:
+                    Fernet(key.encode())
+            except (ValueError, TypeError):
+                raise RuntimeError(
+                    "TOKEN_ENCRYPTION_KEY is not a valid Fernet key. Generate one with: "
+                    'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+                ) from None
         if "*" in self.cors_origins:
             raise RuntimeError("CORS_ORIGINS must list exact origins; a wildcard cannot be combined with credentials.")
         if self.is_production:
