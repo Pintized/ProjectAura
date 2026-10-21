@@ -15,15 +15,15 @@ beforeEach(() => {
   // jsdom doesn't implement scrolling.
   scrollTo = vi.fn()
   vi.spyOn(window, 'scrollTo').mockImplementation(scrollTo as unknown as typeof window.scrollTo)
-  document.title = 'Commerce Dash'
+  document.title = 'Aura Economics'
 })
 
 const h1 = (name?: string | RegExp) => screen.findByRole('heading', { level: 1, ...(name ? { name } : {}) })
 
 describe('document titles', () => {
   it.each([
-    ['/login', 'Sign in · Commerce Dash'],
-    ['/register', 'Create account · Commerce Dash'],
+    ['/login', 'Sign in · Aura Economics'],
+    ['/register', 'Create account · Aura Economics'],
   ])('names the signed-out page %s', async (path, title) => {
     renderApp(path)
     await h1()
@@ -31,15 +31,15 @@ describe('document titles', () => {
   })
 
   it.each([
-    ['/dashboard', 'Dashboard · Commerce Dash'],
-    ['/accounts', 'Accounts · Commerce Dash'],
-    ['/accounts/acc_missing', 'Account details · Commerce Dash'],
-    ['/transactions', 'Transactions · Commerce Dash'],
-    ['/budgets', 'Budgets · Commerce Dash'],
-    ['/insights', 'AI plan · Commerce Dash'],
-    ['/profile', 'Profile · Commerce Dash'],
-    ['/settings', 'Settings · Commerce Dash'],
-    ['/no-such-page', 'Page not found · Commerce Dash'],
+    ['/dashboard', 'Dashboard · Aura Economics'],
+    ['/accounts', 'Accounts · Aura Economics'],
+    ['/accounts/acc_missing', 'Account details · Aura Economics'],
+    ['/transactions', 'Transactions · Aura Economics'],
+    ['/budgets', 'Budgets · Aura Economics'],
+    ['/insights', 'AI plan · Aura Economics'],
+    ['/profile', 'Profile · Aura Economics'],
+    ['/settings', 'Settings · Aura Economics'],
+    ['/no-such-page', 'Page not found · Aura Economics'],
   ])('names the signed-in page %s', async (path, title) => {
     await signInAsDemo()
     renderApp(path)
@@ -51,17 +51,17 @@ describe('document titles', () => {
     await signInAsNewUser()
     renderApp('/onboarding')
     await h1()
-    await waitFor(() => expect(document.title).toBe('Get started · Commerce Dash'))
+    await waitFor(() => expect(document.title).toBe('Get started · Aura Economics'))
   })
 
   it('updates the title on client-side navigation', async () => {
     await signInAsDemo()
     const { user } = renderApp('/dashboard')
     await h1()
-    await waitFor(() => expect(document.title).toBe('Dashboard · Commerce Dash'))
+    await waitFor(() => expect(document.title).toBe('Dashboard · Aura Economics'))
     await user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Transactions' }))
     await h1('Transactions')
-    await waitFor(() => expect(document.title).toBe('Transactions · Commerce Dash'))
+    await waitFor(() => expect(document.title).toBe('Transactions · Aura Economics'))
   })
 
   it('names the route error screens', async () => {
@@ -89,11 +89,11 @@ describe('document titles', () => {
     )
     render(<RouterProvider router={router} />)
     await h1('Something went wrong')
-    await waitFor(() => expect(document.title).toBe('Something went wrong · Commerce Dash'))
+    await waitFor(() => expect(document.title).toBe('Something went wrong · Aura Economics'))
 
     await act(() => router.navigate('/gone'))
     const heading = await h1('Page not found')
-    await waitFor(() => expect(document.title).toBe('Page not found · Commerce Dash'))
+    await waitFor(() => expect(document.title).toBe('Page not found · Aura Economics'))
     // Reached by navigating, and the previous view (and its focus) is gone: start at the heading.
     await waitFor(() => expect(heading).toHaveFocus())
   })

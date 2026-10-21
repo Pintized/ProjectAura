@@ -1,6 +1,6 @@
-# ProjectAura: Commerce Dash
+# ProjectAura: Aura Economics
 
-**Commerce Dash** is Team Aura's CS 451 capstone project for our sponsor, **Commerce Bank**. It is a read-only personal-finance dashboard. Users link (sandbox) bank accounts, see their balances, spending, and investments, set budgets, and get plain-language AI insights and a financial plan. It is written for people who aren't finance experts.
+**Aura Economics** (renamed from *Commerce Dash* on 2026-10-21; the Charter and SRS still use the old name) is Team Aura's CS 451 capstone project for our sponsor, **Commerce Bank**. It is a read-only personal-finance dashboard. Users link (sandbox) bank accounts, see their balances, spending, and investments, set budgets, and get plain-language AI insights and a financial plan. It is written for people who aren't finance experts.
 
 ## Team
 
@@ -59,6 +59,6 @@ Adding PDF exports of the charter and the SRS (for example under `docs/`) would 
 
 ## Project rules
 
-- **Read-only** (BR-002). Commerce Dash never moves money, pays bills, or places trades. No feature, endpoint, or AI answer may suggest otherwise.
+- **Read-only** (BR-002). Aura Economics never moves money, pays bills, or places trades. No feature, endpoint, or AI answer may suggest otherwise.
 - **Fabricated data only** (BR-001). Use the mock backend's generated data or the Plaid **sandbox**. Never use real bank accounts, real credentials, or real customer data, including in tests, screenshots, and demos.
 - **AI is labeled.** Every AI-generated output carries the disclaimer "This is an AI-generated educational summary, not licensed financial advice." The LLM only receives a masked, aggregated summary of the user's data, never account numbers or bank logins.

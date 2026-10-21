@@ -12,7 +12,7 @@ export interface Faults {
   slowNetwork: boolean
 }
 
-const KEY = 'commerce-dash.mock-faults'
+const KEY = 'aura-economics.mock-faults'
 const DEFAULTS: Faults = { llmUnavailable: false, aggregatorDown: false, slowNetwork: false }
 let memory: Faults = { ...DEFAULTS }
 

@@ -1,5 +1,5 @@
 """
-App entrypoint for the Commerce Dash API.
+App entrypoint for the Aura Economics API.
 
 Implements the account part of frontend/docs/API_CONTRACT.md: everything under
 /api/v1, camelCase JSON, cookie sessions, the CSRF header check, exact-origin
@@ -50,7 +50,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Commerce Dash API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Aura Economics API", version="0.3.0", lifespan=lifespan)
 
 # Middleware runs outermost-last-added. Order, from the outside in:
 # CORS -> catch unexpected errors -> CSRF -> routes. So every response, even a

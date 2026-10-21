@@ -73,7 +73,7 @@ export async function request<S extends z.ZodType | undefined = undefined>(
       credentials: 'include',
       headers: {
         Accept: 'application/json',
-        'X-Requested-With': 'commerce-dash',
+        'X-Requested-With': 'aura-economics',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,

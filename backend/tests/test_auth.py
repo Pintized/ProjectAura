@@ -30,7 +30,7 @@ def test_register_returns_contract_user_and_secure_session_cookie(client):
     assert OFFSET_TIMESTAMP.match(body["createdAt"]), body["createdAt"]  # §1.4: must carry an offset
 
     cookie = set_cookie_header(r).lower()
-    assert cookie.startswith("cd_session=")
+    assert cookie.startswith("ae_session=")
     for attribute in ("httponly", "secure", "samesite=lax", "path=/"):
         assert attribute in cookie
     assert client.get("/api/v1/auth/me").status_code == 200  # the cookie works
@@ -87,18 +87,18 @@ def test_login_same_error_for_unknown_email_and_wrong_password(client):
 
 def test_login_is_case_insensitive_and_starts_a_new_session(client):
     register(client)
-    old_cookie = client.cookies.get("cd_session")
+    old_cookie = client.cookies.get("ae_session")
     r = client.post("/api/v1/auth/login", json={"email": "TAYLOR@AURATEAM.IO", "password": PASSWORD})
     assert r.status_code == 200
     assert set(r.json()) == USER_KEYS
-    new_cookie = client.cookies.get("cd_session")
+    new_cookie = client.cookies.get("ae_session")
     assert new_cookie and new_cookie != old_cookie
     # The NEW cookie works...
     me = client.get("/api/v1/auth/me")
     assert me.status_code == 200 and me.json()["id"] == r.json()["id"]
     # ...and the cookie that came in with the login was retired (no session fixation).
     client.cookies.clear()
-    client.cookies.set("cd_session", old_cookie)
+    client.cookies.set("ae_session", old_cookie)
     assert client.get("/api/v1/auth/me").status_code == 401
 
 
@@ -110,12 +110,12 @@ def test_me_requires_a_session_and_uses_the_error_envelope(client):
 
 def test_logout_revokes_the_session_and_clears_the_cookie(client):
     register(client)
-    token = client.cookies.get("cd_session")
+    token = client.cookies.get("ae_session")
     r = client.post("/api/v1/auth/logout")
     assert r.status_code == 204 and r.content == b""
-    assert "cd_session=" in set_cookie_header(r) and "max-age=0" in set_cookie_header(r).lower()
+    assert "ae_session=" in set_cookie_header(r) and "max-age=0" in set_cookie_header(r).lower()
     # Even if a copy of the old cookie is replayed, the server-side session is gone.
-    client.cookies.set("cd_session", token)
+    client.cookies.set("ae_session", token)
     assert client.get("/api/v1/auth/me").status_code == 401
 
 
@@ -134,7 +134,7 @@ def test_expired_sessions_are_rejected(client):
 
 def test_session_tokens_are_stored_hashed(client):
     register(client)
-    token = client.cookies.get("cd_session")
+    token = client.cookies.get("ae_session")
     with SessionLocal() as db:
         stored = [row.token_hash for row in db.query(AuthSession).all()]
     assert token not in stored and all(len(h) == 64 for h in stored)

@@ -40,7 +40,7 @@ function NoAccounts() {
       >
         <p>Connect your bank to see your balances, spending, and a personal plan in one place.</p>
         <p className="mt-2">
-          Commerce Dash only gets <Term term="read-only access">read-only access</Term>. It can see your balances and transactions, but it can
+          Aura Economics only gets <Term term="read-only access">read-only access</Term>. It can see your balances and transactions, but it can
           never move money.
         </p>
       </EmptyState>

@@ -91,7 +91,7 @@ export function SavingsGoalCard({ goal }: { goal: FinancialPlan['savingsGoal'] }
         <p className="flex items-start gap-2 rounded-lg bg-surface-2 p-3 text-sm text-ink-2">
           <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" />
           <span>
-            Commerce Dash is read-only and never moves money. To start saving, set up an automatic transfer at your bank.
+            Aura Economics is read-only and never moves money. To start saving, set up an automatic transfer at your bank.
           </span>
         </p>
       </CardBody>

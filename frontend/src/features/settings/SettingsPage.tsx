@@ -40,7 +40,7 @@ const CADENCE_OPTIONS: RadioCardOption<Preferences['refreshCadence']>[] = [
 export default function SettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" description="Choose how Commerce Dash looks, what it alerts you about, and what the AI can use. Changes save automatically." />
+      <PageHeader title="Settings" description="Choose how Aura Economics looks, what it alerts you about, and what the AI can use. Changes save automatically." />
       <div className="flex flex-col gap-6">
         <AppearanceSection />
         <PreferenceSections />

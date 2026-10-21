@@ -25,7 +25,7 @@ describe('auth', () => {
     expect((await fails(authApi.me())).status).toBe(401)
   })
   it('rejects bad credentials without revealing which part was wrong', async () => {
-    const wrongPassword = await fails(authApi.login({ email: 'demo@commercedash.test', password: 'wrong-password-1' }))
+    const wrongPassword = await fails(authApi.login({ email: 'demo@auraeconomics.test', password: 'wrong-password-1' }))
     const unknownEmail = await fails(authApi.login({ email: 'nobody@example.test', password: 'wrong-password-1' }))
     // Same status, code and message either way, so attackers can't tell which emails exist.
     for (const err of [wrongPassword, unknownEmail]) expect(err).toMatchObject({ status: 401, code: 'invalid_credentials', message: 'Email or password is incorrect.' })

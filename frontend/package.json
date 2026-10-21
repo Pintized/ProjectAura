@@ -1,5 +1,5 @@
 {
-  "name": "commerce-dash-frontend",
+  "name": "aura-economics-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -53,7 +53,7 @@
       "public"
     ]
   },
-  "description": "Commerce Dash (Team Aura, CS 451) — React frontend. Talks to the backend only through src/api; runs fully on a mock backend.",
+  "description": "Aura Economics (Team Aura, CS 451) — React frontend. Talks to the backend only through src/api; runs fully on a mock backend.",
   "engines": {
     "node": ">=22.22"
   }

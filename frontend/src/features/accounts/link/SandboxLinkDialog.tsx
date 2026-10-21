@@ -150,7 +150,7 @@ export function SandboxLinkDialog({ open, onOpenChange, onLinked }: SandboxLinkD
         onOpenChange(next)
       }}
       title={SANDBOX_DIALOG_TITLE}
-      description="Plaid connects your bank to Commerce Dash. This demo uses Plaid’s test banks and fabricated data."
+      description="Plaid connects your bank to Aura Economics. This demo uses Plaid’s test banks and fabricated data."
       hideClose={exchange.isPending}
     >
       {body}
@@ -221,7 +221,7 @@ function ChooseInstitution({ onChoose }: { onChoose: (institution: MockInstituti
  *
  * NFR1 / R-02 (CRITICAL): the username and password typed here stay inside this simulated
  * Plaid widget. They are checked locally, the way Plaid checks them on its own servers, and are
- * NEVER sent to the Commerce Dash API. Only the public token from step 4 is. A test inspects the
+ * NEVER sent to the Aura Economics API. Only the public token from step 4 is. A test inspects the
  * exchange request body to enforce this.
  */
 function BankSignIn({ institution, onAccepted, onRejected, onBack }: { institution: MockInstitution; onAccepted: () => void; onRejected: () => void; onBack: () => void }) {
@@ -246,7 +246,7 @@ function BankSignIn({ institution, onAccepted, onRejected, onBack }: { instituti
           Sign in to {institution.name}
         </h3>
         <p className="mt-1 text-sm text-ink-2">
-          This sign-in happens on Plaid&rsquo;s screen. Commerce Dash never sees or stores your bank password, and only gets{' '}
+          This sign-in happens on Plaid&rsquo;s screen. Aura Economics never sees or stores your bank password, and only gets{' '}
           <Term term="read-only access">read-only access</Term>.
         </p>
       </div>

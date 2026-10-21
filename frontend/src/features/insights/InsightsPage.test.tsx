@@ -441,7 +441,7 @@ describe('InsightsPage (G-02 / SC-03)', () => {
     await user.click(screen.getByRole('button', { name: 'Download PDF' }))
 
     expect(print).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Commerce Dash')).toBeInTheDocument() // print-only header
+    expect(screen.getByText('Aura Economics')).toBeInTheDocument() // print-only header
     expect(printedHeader).toBe(`Financial plan · Printed ${formatDate(later)}`)
   })
 

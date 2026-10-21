@@ -85,7 +85,7 @@ export default function LoginPage() {
         </Button>
       </form>
       <p className="mt-6 text-center text-sm text-ink-2">
-        New to Commerce Dash?{' '}
+        New to Aura Economics?{' '}
         <Link to="/register" className="font-medium text-accent underline underline-offset-2">
           Create an account
         </Link>

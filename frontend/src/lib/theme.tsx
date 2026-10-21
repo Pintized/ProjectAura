@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { type ResolvedTheme, ThemeContext, type ThemePreference } from './themeContext'
 
 
-const STORAGE_KEY = 'commerce-dash.theme'
+const STORAGE_KEY = 'aura-economics.theme'
 
 function readPreference(): ThemePreference {
   try {

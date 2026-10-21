@@ -1,6 +1,6 @@
-# Commerce Dash API contract (v1)
+# Aura Economics API contract (v1)
 
-This is the agreement between the Commerce Dash frontend and the FastAPI backend (backend owner: **Alex**). It describes every endpoint the frontend calls, the exact JSON it expects, and every error code it understands.
+This is the agreement between the Aura Economics frontend (formerly *Commerce Dash*) and the FastAPI backend (backend owner: **Alex**). It describes every endpoint the frontend calls, the exact JSON it expects, and every error code it understands.
 
 > **Implementation status (2026-10-21):** [`backend/`](../../backend/) implements §1 and §3.1–3.2 (auth, profile, preferences), plus a TOTP MFA extension (§3.1). This is checked by `backend/tests` and by the live contract test in [§7](#7-verifying-a-backend-against-this-contract). §3.3–3.8 (accounts, transactions, summary, budgets, AI) are still served only by the mock.
 
@@ -31,7 +31,7 @@ Everything here is taken from the frontend code. Three files are the real source
 
 - All paths in this document are relative to the base URL **`/api/v1`**. In http mode the frontend defaults to `http://localhost:8000/api/v1`, and `VITE_API_BASE_URL` overrides it ([`src/api/config.ts`](../src/api/config.ts)).
 - The frontend uses `GET`, `POST`, `PATCH`, and `DELETE`.
-- Every request sends `Accept: application/json` and `X-Requested-With: commerce-dash`. Requests with a body also send `Content-Type: application/json`.
+- Every request sends `Accept: application/json` and `X-Requested-With: aura-economics`. Requests with a body also send `Content-Type: application/json`.
 - Every request is sent with the session cookie (`fetch(..., { credentials: 'include' })`).
 - Any 2xx status counts as success. Endpoints that return nothing use **204 No Content** with an empty body.
 - Query parameters whose value is empty, `null`, or `undefined` are left out of the URL.
@@ -112,7 +112,7 @@ The API **never** sends a full account number. Accounts carry only `mask`: the l
 
 ### 1.7 CSRF mitigation
 
-The frontend sends **`X-Requested-With: commerce-dash`** on every request. The backend **must** check this header on every state-changing request (`POST`, `PATCH`, `PUT`, `DELETE`) and reject the request if the header is missing or has a different value.
+The frontend sends **`X-Requested-With: aura-economics`** on every request. The backend **must** check this header on every state-changing request (`POST`, `PATCH`, `PUT`, `DELETE`) and reject the request if the header is missing or has a different value.
 
 Why this works: an HTML form on another site can't set custom headers. A cross-origin `fetch` that sets one triggers a CORS preflight, which the backend's CORS policy refuses for unknown origins. Combined with `SameSite=Lax` cookies, that blocks cross-site request forgery.
 
@@ -211,7 +211,7 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 401 | `mfa_required` | `POST /auth/login` | *(MFA extension)* The user turned on two-step sign-in and no `mfaCode` was sent. Includes `fieldErrors.mfaCode`. |
 | 401 | `invalid_mfa_code` | `POST /auth/login` | *(MFA extension)* The `mfaCode` was wrong. Includes `fieldErrors.mfaCode`. (`POST /auth/mfa/verify` returns the same code with status **400**.) |
 | 400 | `mfa_not_enrolled` | `POST /auth/mfa/verify` | *(MFA extension)* Verify was called before enroll. |
-| 403 | `csrf_failed` | Every `POST`/`PATCH`/`PUT`/`DELETE` | The `X-Requested-With: commerce-dash` header was missing or wrong ([§1.7](#17-csrf-mitigation)). Checked before the body is read, so it comes before any 401 or 422. |
+| 403 | `csrf_failed` | Every `POST`/`PATCH`/`PUT`/`DELETE` | The `X-Requested-With: aura-economics` header was missing or wrong ([§1.7](#17-csrf-mitigation)). Checked before the body is read, so it comes before any 401 or 422. |
 | 409 | `mfa_already_enabled` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify` | *(MFA extension)* Two-step sign-in is already on. Enrolling again is refused, so a session alone can't switch the second factor off or replace it. |
 | 429 | `too_many_attempts` | `POST /auth/login`, `POST /auth/register` | Throttled. Sign-in: 10 wrong passwords per (IP, email), or 50 per IP, in 15 minutes; after the right password, 5 wrong MFA codes lock MFA for 15 minutes. Registration: 20 per IP per hour. Sends a `Retry-After` header (seconds). Message: "Too many attempts. Wait a few minutes and try again." |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
@@ -372,10 +372,10 @@ Delete the account and **all** of the user's data: accounts, transactions, holdi
 
 Requirements: UC-DASH-01, INT-001, Scope FR1/FR3/FR4, Scope NFR1 and R-02 (no bank credentials), NFR-REL-001. Client: [`src/api/accounts.ts`](../src/api/accounts.ts).
 
-**The linking flow.** Commerce Dash never sees bank usernames or passwords. Plaid Link collects them in its own window.
+**The linking flow.** Aura Economics never sees bank usernames or passwords. Plaid Link collects them in its own window.
 
 ```
-Frontend                         Commerce Dash API                      Plaid
+Frontend                         Aura Economics API                      Plaid
    │  1. POST /link/token ───────────►│  create a link token ─────────────►│
    │◄──────────── { linkToken } ──────│◄───────────────────────────────────│
    │  2. open Plaid Link with linkToken; the user picks a bank and signs in INSIDE Plaid
@@ -591,7 +591,7 @@ Types: `cents` = integer cents; `datetime` = ISO timestamp with an offset; `date
 ```json
 {
   "id": "usr_demo",
-  "email": "demo@commercedash.test",
+  "email": "demo@auraeconomics.test",
   "displayName": "Jordan Rivera",
   "createdAt": "2026-03-21T14:02:11.000Z",
   "onboardingComplete": true,
@@ -888,7 +888,7 @@ Build a **structured JSON summary server-side** and send only what the left colu
 
 - Every number in an AI output must come from, or be computed from, the provided summary. No invented figures.
 - The system prompt must tell the model to reason only from the provided data, to say when it is unsure, and to frame forward-looking numbers as **projections, not guarantees** (for example "if your income and spending stay similar").
-- Outputs must never suggest that Commerce Dash moves money or places trades (BR-002; Charter §1.4 and C-04). Suggest that the user act at their own bank instead. (The mock's plan says: "You can schedule this as an automatic transfer at your bank. Commerce Dash is read-only and won't move money.")
+- Outputs must never suggest that Aura Economics moves money or places trades (BR-002; Charter §1.4 and C-04). Suggest that the user act at their own bank instead. (The mock's plan says: "You can schedule this as an automatic transfer at your bank. Aura Economics is read-only and won't move money.")
 - Recommended: a post-check that compares the dollar amounts in the output with the context, before returning it.
 
 ### 6.3 The disclaimer on every AI output (Scope FR14)
@@ -963,7 +963,7 @@ cd frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:8765/api/v1
    | `GET /insights/plan` before generating → 404; after `POST`, the plan has all three SC-03 parts, steps numbered 1…n, the disclaimer, and the same `id` on the next GET | G-02, SC-03 |
    | `DELETE /me` → `GET /auth/me` returns 401 and the old credentials no longer work | DATA-USER |
 
-7. **Linking before Plaid Link is wired up.** The http-mode UI can't run Plaid Link yet (see [§3.3](#33-accounts-and-linking-plaid)). To test `POST /link/exchange`, create a sandbox public token with Plaid's sandbox API (`/sandbox/public_token/create`) and call the endpoint directly. Remember the `X-Requested-With: commerce-dash` header.
+7. **Linking before Plaid Link is wired up.** The http-mode UI can't run Plaid Link yet (see [§3.3](#33-accounts-and-linking-plaid)). To test `POST /link/exchange`, create a sandbox public token with Plaid's sandbox API (`/sandbox/public_token/create`) and call the endpoint directly. Remember the `X-Requested-With: aura-economics` header.
 
 ---
 

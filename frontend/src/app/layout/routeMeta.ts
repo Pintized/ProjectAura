@@ -24,7 +24,7 @@ export function routeTitle(matches: readonly UIMatch[]): string | undefined {
   return undefined
 }
 
-/** "Budgets · Commerce Dash", or just the app name for an untitled view. */
+/** "Budgets · Aura Economics", or just the app name for an untitled view. */
 export function documentTitle(title: string | undefined): string {
   return title ? `${title} · ${APP_NAME}` : APP_NAME
 }

@@ -57,7 +57,7 @@ export function WhatTheAiSees({ usesProfile }: { usesProfile: boolean }) {
             <Item icon={never}>Full account numbers. Only the last 2–4 digits are ever stored.</Item>
             <Item icon={never}>Your bank username, password, or any other bank login details</Item>
             <Item icon={never}>
-              Any way to move money. Commerce Dash has <Term term="read-only access">read-only access</Term>.
+              Any way to move money. Aura Economics has <Term term="read-only access">read-only access</Term>.
             </Item>
           </ul>
         </div>

@@ -14,7 +14,7 @@ _STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 
 class CsrfHeaderMiddleware(BaseHTTPMiddleware):
     """
-    §1.7: state-changing /api/v1 requests must send `X-Requested-With: commerce-dash`.
+    §1.7: state-changing /api/v1 requests must send `X-Requested-With: aura-economics`.
     An HTML form on another site can't set custom headers, and a cross-origin fetch
     that tries triggers a CORS preflight that our policy refuses. Running as
     middleware means the check happens before the body is even parsed.

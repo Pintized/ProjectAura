@@ -203,7 +203,7 @@ export function generatePlan(user: User, data: UserData, useProfile: boolean, no
     steps.push({
       area: 'savings',
       title: `Build a ${months}-month emergency fund`,
-      detail: `Setting aside about ${money(contribution)} a month would grow savings from ${money(savingsBalance)} to ${money(target)} by around ${formatDate(targetDate)}, if your income and spending stay similar. You can schedule this as an automatic transfer at your bank. Commerce Dash is read-only and won't move money.`,
+      detail: `Setting aside about ${money(contribution)} a month would grow savings from ${money(savingsBalance)} to ${money(target)} by around ${formatDate(targetDate)}, if your income and spending stay similar. You can schedule this as an automatic transfer at your bank. Aura Economics is read-only and won't move money.`,
     })
   if (adjCurrent > 0)
     steps.push({

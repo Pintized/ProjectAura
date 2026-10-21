@@ -62,7 +62,7 @@ export default function RegisterPage() {
           Create account
         </Button>
         <p className="text-xs text-ink-3">
-          Commerce Dash is read-only and is a class project. Don&rsquo;t use a password you use anywhere else, and never enter real bank credentials.
+          Aura Economics is read-only and is a class project. Don&rsquo;t use a password you use anywhere else, and never enter real bank credentials.
         </p>
       </form>
       <p className="mt-6 text-center text-sm text-ink-2">

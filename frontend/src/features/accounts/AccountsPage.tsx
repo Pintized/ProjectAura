@@ -33,7 +33,7 @@ export default function AccountsPage() {
     // opened it, or to this notice when that button is gone (the empty state's CTA is replaced by the new accounts).
     fallbackFocusRef: noticeRef,
     onLinked: (_linked, institutionName) => {
-      setNotice({ message: `${institutionName} is linked. Its balances and transactions now appear across Commerce Dash.`, focus: false })
+      setNotice({ message: `${institutionName} is linked. Its balances and transactions now appear across Aura Economics.`, focus: false })
       // The welcome note asks for a first account; it's done its job once one is linked.
       if (welcome) {
         setParams(
@@ -74,7 +74,7 @@ export default function AccountsPage() {
     <>
       <PageHeader
         title="Accounts"
-        description="The banks and cards you’ve linked. Commerce Dash reads your balances and transactions; it never moves money."
+        description="The banks and cards you’ve linked. Aura Economics reads your balances and transactions; it never moves money."
         actions={
           <>
             {items.length ? <LastUpdated at={syncedAt} stale={anyStale || needsRelink} /> : null}
@@ -154,7 +154,7 @@ export default function AccountsPage() {
       <UnlinkInstitutionDialog
         group={unlinkGroup}
         onClose={() => setUnlinkId(null)}
-        onUnlinked={(name) => setNotice({ message: `${name} was unlinked. Its accounts and imported data were removed from Commerce Dash.`, focus: true })}
+        onUnlinked={(name) => setNotice({ message: `${name} was unlinked. Its accounts and imported data were removed from Aura Economics.`, focus: true })}
       />
       {link.element}
     </>
@@ -266,7 +266,7 @@ function AccountRow({ account }: { account: Account }) {
   )
 }
 
-/** Scope NFR1 / R-02: Plaid handles the bank login; Commerce Dash never sees or stores bank passwords. */
+/** Scope NFR1 / R-02: Plaid handles the bank login; Aura Economics never sees or stores bank passwords. */
 function ReadOnlyExplainer() {
   return (
     <Card>
@@ -278,12 +278,12 @@ function ReadOnlyExplainer() {
           <h2 className="text-base font-semibold text-ink">How linking keeps you safe</h2>
           <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm text-ink-2">
             <li>Plaid, a bank-data service used by many finance apps, handles the bank sign-in.</li>
-            <li>Commerce Dash never sees or stores your bank username or password.</li>
+            <li>Aura Economics never sees or stores your bank username or password.</li>
             <li>
               We only get <Term term="read-only access">read-only access</Term>: we can see balances and transactions, but we can&rsquo;t move money, pay bills,
               or place trades.
             </li>
-            <li>Unlinking removes that bank&rsquo;s data from Commerce Dash. The bank account itself is unaffected.</li>
+            <li>Unlinking removes that bank&rsquo;s data from Aura Economics. The bank account itself is unaffected.</li>
           </ul>
         </div>
       </CardBody>

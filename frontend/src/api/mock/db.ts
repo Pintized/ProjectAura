@@ -49,7 +49,7 @@ export interface MockDb {
 
 export { DEMO_EMAIL, DEMO_PASSWORD } from './demo'
 
-const STORAGE_KEY = 'commerce-dash.mock-db.v1'
+const STORAGE_KEY = 'aura-economics.mock-db.v1'
 export const DEFAULT_PREFERENCES: Preferences = {
   budgetAlertsEnabled: true,
   aiUsesProfile: true,

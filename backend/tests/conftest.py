@@ -5,7 +5,7 @@ read at import time, so the environment is set before importing the app.
 import os
 import tempfile
 
-_DB_PATH = os.path.join(tempfile.mkdtemp(prefix="commerce-dash-tests-"), "test.db")
+_DB_PATH = os.path.join(tempfile.mkdtemp(prefix="aura-economics-tests-"), "test.db")
 # Pin EVERY setting: real environment variables beat .env, so a developer's local
 # backend/.env can't change how the tests behave.
 os.environ.update(
@@ -14,10 +14,10 @@ os.environ.update(
         "COOKIE_SECURE": "true",
         "FRONTEND_ORIGINS": "http://localhost:5173",
         "ALLOW_TEST_EMAIL_DOMAINS": "false",
-        "SESSION_COOKIE_NAME": "cd_session",
+        "SESSION_COOKIE_NAME": "ae_session",
         "SESSION_EXPIRE_DAYS": "7",
-        "CSRF_HEADER_VALUE": "commerce-dash",
-        "MFA_ISSUER_NAME": "Commerce Dash",
+        "CSRF_HEADER_VALUE": "aura-economics",
+        "MFA_ISSUER_NAME": "Aura Economics",
         "LOGIN_MAX_FAILURES": "10",
         "LOGIN_MAX_FAILURES_PER_IP": "50",
         "REGISTER_MAX_PER_IP": "20",
@@ -32,7 +32,7 @@ from app.database import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.ratelimit import limiter  # noqa: E402
 
-CSRF = {"X-Requested-With": "commerce-dash"}
+CSRF = {"X-Requested-With": "aura-economics"}
 PASSWORD = "Password1234"
 
 

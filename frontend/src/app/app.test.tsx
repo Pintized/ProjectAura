@@ -27,7 +27,7 @@ describe('routing & auth guards', () => {
 
   it('shows a clear error for wrong credentials', async () => {
     const { user } = renderApp('/login')
-    await user.type(await screen.findByLabelText('Email'), 'demo@commercedash.test')
+    await user.type(await screen.findByLabelText('Email'), 'demo@auraeconomics.test')
     await user.type(screen.getByLabelText('Password'), 'not-the-password1')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByText('Email or password is incorrect.')).toBeInTheDocument()
@@ -169,7 +169,7 @@ describe('safeNext', () => {
 
   it('signs in from a next link with dot segments and lands on the dashboard', async () => {
     const { user, router } = renderApp('/login?next=%2F..%2F%2Fevil.example')
-    await user.type(await screen.findByLabelText('Email'), 'demo@commercedash.test')
+    await user.type(await screen.findByLabelText('Email'), 'demo@auraeconomics.test')
     await user.type(screen.getByLabelText('Password'), 'DemoPassword2026')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByRole('navigation', { name: 'Main' })
@@ -178,7 +178,7 @@ describe('safeNext', () => {
 
   it('signs in from a crafted next link and lands on the dashboard', async () => {
     const { user, router } = renderApp('/login?next=%2F%0A%2Fevil.example')
-    await user.type(await screen.findByLabelText('Email'), 'demo@commercedash.test')
+    await user.type(await screen.findByLabelText('Email'), 'demo@auraeconomics.test')
     await user.type(screen.getByLabelText('Password'), 'DemoPassword2026')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByRole('navigation', { name: 'Main' })

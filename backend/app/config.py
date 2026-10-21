@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Session cookie (frontend/docs/API_CONTRACT.md §1.6). The value is an opaque
     # random token; only its SHA-256 hash is stored in the database.
-    session_cookie_name: str = "cd_session"
+    session_cookie_name: str = "ae_session"
     session_expire_days: int = 7
     # Keep True everywhere you can. Browsers accept Secure cookies on http://localhost.
     cookie_secure: bool = True
@@ -27,9 +27,9 @@ class Settings(BaseSettings):
     frontend_origins: str = "http://localhost:5173"
 
     # CSRF (§1.7): every POST/PATCH/PUT/DELETE must carry this header value.
-    csrf_header_value: str = "commerce-dash"
+    csrf_header_value: str = "aura-economics"
 
-    mfa_issuer_name: str = "Commerce Dash"
+    mfa_issuer_name: str = "Aura Economics"
 
     # Allow reserved test domains like "@example.test" (local development only).
     allow_test_email_domains: bool = False

@@ -101,7 +101,7 @@ export function UnlinkInstitutionDialog({ group, onClose, onUnlinked }: UnlinkIn
               <div className="flex flex-col gap-3 text-sm text-ink-2">
                 <p>
                   {group.accounts.length === 1 ? 'This account and its' : `These ${group.accounts.length} accounts and their`} imported data (balances,
-                  transactions, and investments) will be removed from Commerce Dash:
+                  transactions, and investments) will be removed from Aura Economics:
                 </p>
                 <ul className="flex flex-col gap-1 rounded-lg bg-surface-2 px-4 py-3">
                   {group.accounts.map((account) => (

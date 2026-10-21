@@ -34,7 +34,7 @@ describe('request()', () => {
     )
     const data = await request('/echo', { query: { a: 1, empty: '', skip: undefined }, schema: z.object({ ok: z.boolean() }) })
     expect(data).toEqual({ ok: true })
-    expect(seen?.headers.get('x-requested-with')).toBe('commerce-dash')
+    expect(seen?.headers.get('x-requested-with')).toBe('aura-economics')
     expect(new URL(seen!.url).search).toBe('?a=1')
   })
 })

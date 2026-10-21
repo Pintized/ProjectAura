@@ -21,7 +21,7 @@ describe('useLinkLauncher against the real backend (IS_MOCK false)', () => {
     const opener = await screen.findByRole('button', { name: 'Link institution' })
     await user.click(opener)
     const dialog = await screen.findByRole('dialog', { name: 'Bank linking is coming soon' })
-    expect(within(dialog).getByText(/Commerce Dash never sees your password/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Aura Economics never sees your password/)).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: SANDBOX_DIALOG_TITLE })).not.toBeInTheDocument()
 
     // The footer's Close button (the first "Close" is the × in the header).

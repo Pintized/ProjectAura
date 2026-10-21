@@ -30,8 +30,8 @@ export function PlaidLinkUnavailable({ open, onOpenChange }: { open: boolean; on
     >
       <div className="flex flex-col gap-3 text-sm text-ink-2">
         <p>
-          Real bank linking runs through Plaid, the service that handles the bank sign-in so Commerce Dash never sees your password. It will be switched on
-          once the Commerce Dash server can start a secure Plaid session.
+          Real bank linking runs through Plaid, the service that handles the bank sign-in so Aura Economics never sees your password. It will be switched on
+          once the Aura Economics server can start a secure Plaid session.
         </p>
         <p>Until then, you can try linking in demo mode, which uses Plaid&rsquo;s test banks and fabricated data.</p>
       </div>

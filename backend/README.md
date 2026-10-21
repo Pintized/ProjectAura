@@ -1,6 +1,6 @@
-# Commerce Dash API (FastAPI)
+# Aura Economics API (FastAPI)
 
-The backend for Commerce Dash. It implements the **account part** of the frontend's API contract, [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md):
+The backend for Aura Economics. It implements the **account part** of the frontend's API contract, [`frontend/docs/API_CONTRACT.md`](../frontend/docs/API_CONTRACT.md):
 
 - **Auth (§3.1):** register, sign in, sign out, current user
 - **Profile and preferences (§3.2):** onboarding answers, account deletion, settings
@@ -86,7 +86,7 @@ All paths are under **`/api/v1`**. JSON is **camelCase**. Errors are `{ "error":
   - The database stores only its **SHA-256 hash**, so a leaked table can't be replayed as live sessions.
   - Sessions are rows, so they can be revoked (sign out, account deletion) and they expire after `SESSION_EXPIRE_DAYS`.
   - Each sign-in starts a fresh session and retires the old cookie, which prevents session fixation.
-- **CSRF (§1.7).** Every `POST`/`PATCH`/`PUT`/`DELETE` must send `X-Requested-With: commerce-dash`; otherwise it gets **403 `csrf_failed`**. A form on another site can't set that header.
+- **CSRF (§1.7).** Every `POST`/`PATCH`/`PUT`/`DELETE` must send `X-Requested-With: aura-economics`; otherwise it gets **403 `csrf_failed`**. A form on another site can't set that header.
 - **CORS (§1.8).** Only the exact origins in `FRONTEND_ORIGINS` are allowed, with credentials. Never `*`.
 - **Errors (§1.9).** FastAPI's default `{"detail": …}` responses are converted to the contract's envelope. Validation messages are written for users and match the frontend's form wording (e.g. "Use at least 10 characters"). `fieldErrors` keys are the camelCase request fields.
 - **Passwords (NFR-SEC-001).**

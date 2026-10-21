@@ -10,7 +10,7 @@ import { NotFound, RouteError } from './RouteError'
 /** Code-split each page: `lazy` loads the module the first time the route is visited. */
 const page = (load: () => Promise<{ default: ComponentType }>) => async () => ({ Component: (await load()).default })
 
-/** `handle.title` names the view in the document title ("Budgets · Commerce Dash", WCAG 2.4.2). */
+/** `handle.title` names the view in the document title ("Budgets · Aura Economics", WCAG 2.4.2). */
 const titled = (title: string): RouteHandle => ({ title })
 
 /** Shared by the browser router (main.tsx) and the in-memory router used in tests. */

@@ -1,10 +1,10 @@
-# Commerce Dash: frontend
+# Aura Economics: frontend
 
-Commerce Dash is Team Aura's CS 451 capstone for our sponsor, Commerce Bank. It is a **read-only personal-finance dashboard**. Users link bank accounts (sandbox only), see their balances, spending, and investments, set budgets, and get plain-language AI insights and a financial plan. The target users are **not finance experts**, so plain language is a core part of the product, not an extra.
+Aura Economics is Team Aura's CS 451 capstone for our sponsor, Commerce Bank. It is a **read-only personal-finance dashboard**. Users link bank accounts (sandbox only), see their balances, spending, and investments, set budgets, and get plain-language AI insights and a financial plan. The target users are **not finance experts**, so plain language is a core part of the product, not an extra.
 
 Three things to know before you start:
 
-- **Read-only.** Commerce Dash never moves money or places trades (BR-002; Charter §1.4 and C-04). Nothing in the UI should suggest that it does.
+- **Read-only.** Aura Economics never moves money or places trades (BR-002; Charter §1.4 and C-04). Nothing in the UI should suggest that it does.
 - **Fabricated data in mock mode** (BR-001). By default the app runs entirely in your browser against a mock backend with made-up data. You don't need a backend, API keys, or real bank data.
 - **One contract with the backend.** The FastAPI backend is built separately. Everything the frontend needs from it is written down in [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
 
@@ -26,7 +26,7 @@ Open **http://localhost:5173**. The app starts in **mock mode**.
 
 | | |
 | --- | --- |
-| Email | `demo@commercedash.test` |
+| Email | `demo@auraeconomics.test` |
 | Password | `DemoPassword2026` |
 
 You can also click **"Use the demo account"** on the sign-in page, which fills the form in for you. (The button only appears in mock mode.)
@@ -189,7 +189,7 @@ In mock mode, **Settings → Demo controls** lets you simulate failures live, wh
 | **Simulate slow network** | Every mock request takes an extra 2–3.5 seconds. | Loading states; NFR-PERF-001 |
 | **Reset demo data** | Erases everything created in this browser, restores the original demo account, turns off all simulated outages, and signs you out. | (Demo housekeeping) |
 
-The switches are saved in `localStorage` under `commerce-dash.mock-faults`, and the mock database under `commerce-dash.mock-db.v1`. In tests, call `setFaults({ llmUnavailable: true })` from `@/api/mock/faults` instead of clicking the switches.
+The switches are saved in `localStorage` under `aura-economics.mock-faults`, and the mock database under `aura-economics.mock-db.v1`. In tests, call `setFaults({ llmUnavailable: true })` from `@/api/mock/faults` instead of clicking the switches.
 
 ---
 
@@ -248,7 +248,7 @@ Use the semantic utilities defined in [`src/styles/index.css`](src/styles/index.
 
 ### Accessibility (WCAG 2.1 AA; NFR-ACC-001, NFR-UI-001/002)
 
-- **Every route sets a title.** Each route in [`src/app/routes.tsx`](src/app/routes.tsx) has `handle: { title }`, and `RootLayout` puts it in `document.title` as "<Title> · Commerce Dash".
+- **Every route sets a title.** Each route in [`src/app/routes.tsx`](src/app/routes.tsx) has `handle: { title }`, and `RootLayout` puts it in `document.title` as "<Title> · Aura Economics".
   - On client-side route changes (not the first load), new history entries scroll to the top, and focus moves to the page h1 (PageHeader's h1 is `tabIndex={-1}`) or to `#main`.
   - Pages that move focus themselves on arrival keep that focus.
   - New routes must add a title.

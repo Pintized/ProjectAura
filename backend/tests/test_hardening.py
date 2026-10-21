@@ -130,7 +130,7 @@ def test_unexpected_errors_return_the_envelope_with_cors_headers():
 def test_csrf_blocks_profile_changes_even_with_a_valid_session(client, method, path, body):
     register(client)
     with TestClient(app, base_url="https://testserver") as bare:  # no X-Requested-With
-        bare.cookies.set("cd_session", client.cookies.get("cd_session"))
+        bare.cookies.set("ae_session", client.cookies.get("ae_session"))
         r = bare.request(method.upper(), path, headers=ORIGIN, json=body)
         assert r.status_code == 403 and r.json()["error"]["code"] == "csrf_failed"
         assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
