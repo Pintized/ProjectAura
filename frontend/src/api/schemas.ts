@@ -109,6 +109,8 @@ export const PasswordSchema = z
   .max(128, 'Use at most 128 characters')
   .regex(/[A-Za-z]/, 'Include at least one letter')
   .regex(/\d/, 'Include at least one number')
+  // eslint-disable-next-line no-control-regex -- deliberately matching control characters
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "Password can't contain control characters")
 
 export const RegisterInputSchema = z.object({
   displayName: z.string().trim().min(1, 'Enter your name').max(60),

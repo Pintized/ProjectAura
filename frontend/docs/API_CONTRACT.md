@@ -2,6 +2,8 @@
 
 This is the agreement between the Commerce Dash frontend and the FastAPI backend (backend owner: **Alex**). It describes every endpoint the frontend calls, the exact JSON it expects, and every error code it understands.
 
+> **Implementation status (2026-10-21):** [`backend/`](../../backend/) implements §1 and §3.1–3.2 (auth, profile, preferences), plus a TOTP MFA extension (§3.1). This is checked by `backend/tests` and by the live contract test in [§7](#7-verifying-a-backend-against-this-contract). §3.3–3.8 (accounts, transactions, summary, budgets, AI) are still served only by the mock.
+
 Everything here is taken from the frontend code. Three files are the real source of truth:
 
 | File | What it is |
@@ -71,7 +73,8 @@ Everything here is taken from the frontend code. Three files are the real source
   ): ...
   ```
 - **Nullable fields must be present.** A field typed `X | null` below must be sent as `null` when it has no value. Leaving the key out fails validation. Don't use `response_model_exclude_none=True`.
-- **Extra fields are ignored.** zod drops keys it doesn't know, so adding a field is safe. Renaming or removing a field is a breaking change.
+- **Extra fields are ignored in responses.** zod drops keys it doesn't know, so adding a response field is safe. Renaming or removing a field is a breaking change.
+- **Request bodies are strict.** The backend rejects with `422 validation_error`: unknown keys (`fieldErrors.<key>`), snake_case keys, and values of the wrong type. That means no string-to-boolean coercion (`"true"`), and no float or boolean where integer cents are expected (`12.5`, `true`). Send exactly the camelCase fields this document lists.
 - **Enums must match exactly**, with one exception: an unknown transaction/budget **category** in a response is shown as `"other"` instead of failing (`CategoryIdSchema` uses `.catch('other')`). Request bodies are strict, so an unknown category sent *to* the backend should be a 422.
 - **IDs are opaque strings.** The frontend never parses them. (The mock uses prefixes like `usr_`, `acc_`, `bud_`, `msg_`, but that is not required.)
 
@@ -113,7 +116,7 @@ The frontend sends **`X-Requested-With: commerce-dash`** on every request. The b
 
 Why this works: an HTML form on another site can't set custom headers. A cross-origin `fetch` that sets one triggers a CORS preflight, which the backend's CORS policy refuses for unknown origins. Combined with `SameSite=Lax` cookies, that blocks cross-site request forgery.
 
-Reject with `403` and the standard error envelope. The mock does not simulate this check, so no error code has been fixed yet. Pick one (for example `csrf_failed`) and add it to [the error table](#19-error-envelope-and-error-codes).
+Reject with **`403 csrf_failed`** and the standard error envelope (the backend's message: "This request was blocked for your security. Reload the page and try again."). The mock does not simulate this check, because the browser always sends the header.
 
 ### 1.8 CORS (http mode)
 
@@ -205,6 +208,12 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 400 | `unknown_institution` | `POST /link/exchange` | `institutionId` isn't a supported institution. |
 | 401 | `unauthorized` | Every endpoint marked **Auth: yes** | No valid session. Mock message: "Please sign in to continue." |
 | 401 | `invalid_credentials` | `POST /auth/login` | Unknown email **or** wrong password. Use the same message for both, so accounts can't be discovered. |
+| 401 | `mfa_required` | `POST /auth/login` | *(MFA extension)* The user turned on two-step sign-in and no `mfaCode` was sent. Includes `fieldErrors.mfaCode`. |
+| 401 | `invalid_mfa_code` | `POST /auth/login` | *(MFA extension)* The `mfaCode` was wrong. Includes `fieldErrors.mfaCode`. (`POST /auth/mfa/verify` returns the same code with status **400**.) |
+| 400 | `mfa_not_enrolled` | `POST /auth/mfa/verify` | *(MFA extension)* Verify was called before enroll. |
+| 403 | `csrf_failed` | Every `POST`/`PATCH`/`PUT`/`DELETE` | The `X-Requested-With: commerce-dash` header was missing or wrong ([§1.7](#17-csrf-mitigation)). Checked before the body is read, so it comes before any 401 or 422. |
+| 409 | `mfa_already_enabled` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify` | *(MFA extension)* Two-step sign-in is already on. Enrolling again is refused, so a session alone can't switch the second factor off or replace it. |
+| 429 | `too_many_attempts` | `POST /auth/login`, `POST /auth/register` | Throttled. Sign-in: 10 wrong passwords per (IP, email), or 50 per IP, in 15 minutes; after the right password, 5 wrong MFA codes lock MFA for 15 minutes. Registration: 20 per IP per hour. Sends a `Retry-After` header (seconds). Message: "Too many attempts. Wait a few minutes and try again." |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
 | 409 | `email_taken` | `POST /auth/register` | The email is already registered (compared case-insensitively). Includes `fieldErrors.email`. |
 | 409 | `already_linked` | `POST /link/exchange` | This user already linked this institution. |
@@ -212,6 +221,10 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 409 | `no_accounts` | `POST /insights/plan` | The user has no linked accounts, so there is no data to plan from. |
 | 422 | `validation_error` | Every endpoint with a request body, plus `GET /budgets` (bad `month`) | Input fails the schema. Includes `fieldErrors`. Mock message: "Please fix the highlighted fields." For `GET /budgets` it is "Month must be YYYY-MM.", with `fieldErrors.month`. |
 | 503 | `aggregator_unavailable` | `POST /link/exchange`, `POST /accounts/refresh` | Plaid or the bank can't be reached. On refresh, accounts are marked `stale` and keep their last-known-good data (see [refresh](#post-accountsrefresh)). |
+| 404 | `not_found` | Any unknown path | The backend's catch-all for routes that don't exist. |
+| 405 | `method_not_allowed` | Any path | The path exists but not with that method. Includes an `Allow` header. |
+| 413, 415 | `payload_too_large`, `unsupported_media_type` | Any | Framework-level request problems. |
+| 500 | `internal_error` | Any | An unexpected server error. The message is generic; details go to the server log, never the response. Like every other error, it carries CORS headers, so the browser shows this message instead of "can't reach the server". |
 | 503 | `llm_unavailable` | `POST /insights/plan`, `POST /assistant/messages` | The LLM failed or timed out. **Nothing is persisted** (see [§6.6](#66-llm_unavailable-semantics-uc-llm-01-alt-3a)). |
 
 **Codes the frontend creates itself** (the server never sends these, but you will see them while testing):
@@ -292,7 +305,8 @@ Requirements: UC-AUTH-01 (register), UC-AUTH-02 (sign in), FR-AUTH-001, NFR-SEC-
 Create an account and sign the user in.
 
 - **Auth:** no
-- **Body:** `RegisterInput`: `displayName` (trimmed, 1–60 chars), `email` (valid email), `password` (10–128 chars, with at least one letter and one digit).
+- **Body:** `RegisterInput`: `displayName` (trimmed, 1–60 chars), `email` (valid email), `password` (10–128 chars, with at least one letter and one digit, and no control characters).
+- **Email rule:** stored as ASCII and lowercased, with internationalized domains converted to punycode (`Taylor@Bücher.example` → `taylor@xn--bcher-kva.example`). An address the frontend's `z.email()` would reject (for example a non-ASCII local part) is refused here with `fieldErrors.email`, so `/auth/me` can never return an email the frontend fails to parse.
 - **201:** `User`, plus the session cookie. Store the email **lowercased**. A new user has `onboardingComplete: false`, `riskTolerance: null`, `goals: []`, and `monthlyIncomeCents: null`. Create default preferences at the same time (see `GET /me/preferences`).
 - **Errors:** `422 validation_error`; `409 email_taken` with `fieldErrors.email` when the email exists (case-insensitive).
 - The response must never include password material (a hash or salt).
@@ -302,7 +316,7 @@ Create an account and sign the user in.
 - **Auth:** no
 - **Body:** `LoginInput`: `email` (valid email), `password` (non-empty).
 - **200:** `User`, plus the session cookie. Match the email case-insensitively.
-- **Errors:** `422 validation_error`; `401 invalid_credentials` ("Email or password is incorrect.") for an unknown email **and** for a wrong password.
+- **Errors:** `422 validation_error`; `401 invalid_credentials` ("Email or password is incorrect.") for an unknown email **and** for a wrong password. That includes addresses register would refuse and over-long passwords, so neither ever produces a 422 or 500 here. `429 too_many_attempts` (see the error table).
 
 #### `POST /auth/logout`
 
@@ -314,6 +328,13 @@ Create an account and sign the user in.
 - **Auth:** yes
 - **200:** The signed-in `User`.
 - **Errors:** `401 unauthorized`. The frontend reads this as "signed out", not as an error.
+
+#### MFA extension (backend only; the frontend has no MFA screen yet)
+
+- `POST /auth/mfa/enroll` (auth): `200 { secret, otpauthUrl }`. Show `otpauthUrl` as a QR code. MFA stays **off** until verified. Returns `409 mfa_already_enabled` once MFA is on.
+- `POST /auth/mfa/verify` (auth): body `{ code }` → `204`. This turns MFA on and **signs out every other browser**. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `409 mfa_already_enabled`.
+- Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2). After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`).
+- Once MFA is on, `POST /auth/login` also needs **`mfaCode`** (optional in `LoginInput`). Without it: `401 mfa_required`. Wrong: `401 invalid_mfa_code`. These 401s don't sign anyone out, because the frontend only treats `401 unauthorized` as a lost session.
 
 ### 3.2 Profile and preferences
 
@@ -584,7 +605,7 @@ Types: `cents` = integer cents; `datetime` = ISO timestamp with an offset; `date
 
 **`LoginInput`**: `email` (email), `password` (string, ≥ 1 char).
 
-**`UpdateProfileInput`** (every field optional): `displayName` (string, trimmed, 1–60), `riskTolerance` (`RiskTolerance`), `goals` (`GoalId[]`, at most 8), `monthlyIncomeCents` (`cents ≥ 0 \| null`), `onboardingComplete` (boolean).
+**`UpdateProfileInput`** (every field optional): `displayName` (string, trimmed, 1–60), `riskTolerance` (`RiskTolerance`), `goals` (`GoalId[]`, at most 8), `monthlyIncomeCents` (`cents`, 0–100,000,000, i.e. at most $1,000,000 a month, or `null`. Above the cap: "That looks too high for one month. Check for extra zeros."), `onboardingComplete` (boolean).
 
 **`Preferences`**
 
@@ -902,6 +923,16 @@ When the LLM fails, times out, or is switched off, respond `503` with `code: "ll
 
 The frontend validates **every** 2xx response against `schemas.ts`, so pointing it at your backend works as a contract test.
 
+**Automated:** [`src/api/contract.live.test.ts`](../src/api/contract.live.test.ts) runs the frontend's real client and schemas against a running backend: register → me → profile → preferences → logout → login → errors → delete. It's skipped unless enabled:
+
+```bash
+cd backend && uvicorn app.main:app --port 8765          # terminal 1
+cd frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://localhost:8765/api/v1 \
+  VITE_CONTRACT_LIVE=1 npx vitest run src/api/contract.live.test.ts   # terminal 2
+```
+
+**Manually,** in the browser:
+
 1. **Start the backend** at `http://localhost:8000` with the routes under `/api/v1`, CORS configured as in [§1.8](#18-cors-http-mode), and the error handlers from [§1.9](#19-error-envelope-and-error-codes).
 2. **Run the frontend in http mode** from `frontend/`:
    ```bash
@@ -942,7 +973,7 @@ These came up while writing this document. None of them blocks starting work, bu
 
 1. **Plaid masks.** *Partly resolved 2026-10-07:* the schema now accepts 2–4 **alphanumeric** characters, matching what Plaid sends. Plaid's `mask` can still be `null`. The backend should decide how to handle that (e.g. omit the account, or send a placeholder such as `"••"` after agreeing a schema change with the frontend).
 2. **`status: "error"` (relink needed)** is in the contract, but the mock never produces it and there is no relink endpoint yet. Plaid's "update mode" would need a link token for an existing item. The frontend already handles `error` with a page-level "A connection needs attention" alert on the Dashboard, Budgets, Accounts, and Transactions pages. Until a relink endpoint exists, the way to relink is to unlink the institution and link it again.
-3. **CSRF rejection code.** [§1.7](#17-csrf-mitigation) needs a fixed `code` for the 403.
+3. **CSRF rejection code.** *Resolved 2026-10-21:* `403 csrf_failed` ([§1.7](#17-csrf-mitigation)).
 4. **Which "today"?** The mock uses the browser's local date for ranges, months, and "current month". The backend should choose one rule (UTC, or the user's time zone) and apply it everywhere.
 5. **AI context vs. what users are told.** *Resolved 2026-10-07:* §6.1 now has a "merchant names" row (the largest recent purchases and the subscriptions the mock's chat answers use), and the Settings page lists every §6.1 row. Keep the two in sync.
 6. **Unlinking an institution.** The API removes one account at a time. When a user removes the last account of an institution, the backend should probably also remove the Plaid item and delete its access token.
