@@ -213,7 +213,8 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 401 | `invalid_mfa_code` | `POST /auth/login` | *(MFA extension)* The `mfaCode` was wrong. Includes `fieldErrors.mfaCode`. (`POST /auth/mfa/verify` returns the same code with status **400**.) |
 | 400 | `mfa_not_enrolled` | `POST /auth/mfa/verify` | *(MFA extension)* Verify was called before enroll. |
 | 403 | `csrf_failed` | Every `POST`/`PATCH`/`PUT`/`DELETE` | The `X-Requested-With: aura-economics` header was missing or wrong ([§1.7](#17-csrf-mitigation)). Checked before the body is read, so it comes before any 401 or 422. |
-| 503 | `mfa_unavailable` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify`, `POST /auth/login` | *(MFA extension)* The server can't encrypt or read two-step secrets because `TOKEN_ENCRYPTION_KEY` is missing or wrong. For sign-in, this only happens for users who turned MFA on. |
+| 503 | `mfa_unavailable` | `POST /auth/mfa/enroll`, `/verify`, `/disable`, `POST /auth/login` | *(MFA extension)* The server can't encrypt or read two-step secrets because `TOKEN_ENCRYPTION_KEY` is missing or wrong. For sign-in, this only happens for users who turned MFA on. |
+| 401 | `invalid_credentials` | `POST /auth/mfa/verify`, `POST /auth/mfa/disable` | *(MFA extension)* The password sent to change two-step sign-in is wrong. Includes `fieldErrors.password`. Not a lost session. |
 | 409 | `mfa_already_enabled` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify` | *(MFA extension)* Two-step sign-in is already on. Enrolling again is refused, so a session alone can't switch the second factor off or replace it. |
 | 429 | `too_many_attempts` | `POST /auth/login`, `POST /auth/register` | Throttled. Sign-in: 10 wrong passwords per (IP, email), or 50 per IP, in 15 minutes; after the right password, 5 wrong MFA codes lock MFA for 15 minutes. Registration: 20 per IP per hour. Sends a `Retry-After` header (seconds). Message: "Too many attempts. Wait a few minutes and try again." |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
@@ -222,7 +223,7 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 409 | `budget_exists` | `POST /budgets` | This user already has a budget for that category. Includes `fieldErrors.category`. |
 | 409 | `no_accounts` | `POST /insights/plan` | The user has no linked accounts, so there is no data to plan from. |
 | 422 | `validation_error` | Every endpoint with a request body, plus `GET /budgets` (bad `month`) | Input fails the schema. Includes `fieldErrors`. Mock message: "Please fix the highlighted fields." For `GET /budgets` it is "Month must be YYYY-MM.", with `fieldErrors.month`. |
-| 503 | `aggregator_unavailable` | `POST /link/exchange`, `POST /accounts/refresh` | Plaid or the bank can't be reached. On refresh, accounts are marked `stale` and keep their last-known-good data (see [refresh](#post-accountsrefresh)). |
+| 503 | `aggregator_unavailable` | `POST /link/exchange`, `POST /accounts/refresh` | Plaid or the bank can't be reached. On refresh, accounts are marked `stale` and keep their last-known-good data (see [refresh](#post-accountsrefresh)). Also when the server has no usable `TOKEN_ENCRYPTION_KEY` to store bank tokens: then `POST /link/token` refuses with "Bank linking isn’t set up on this server yet." before Plaid opens. |
 | 404 | `not_found` | Any unknown path | The backend's catch-all for routes that don't exist. |
 | 405 | `method_not_allowed` | Any path | The path exists but not with that method. Includes an `Allow` header. |
 | 413, 415 | `payload_too_large`, `unsupported_media_type` | Any | Framework-level request problems. |
@@ -334,8 +335,10 @@ Create an account and sign the user in.
 #### MFA extension (backend only; the frontend has no MFA screen yet)
 
 - `POST /auth/mfa/enroll` (auth): `200 { secret, otpauthUrl }`. Show `otpauthUrl` as a QR code. MFA stays **off** until verified. Returns `409 mfa_already_enabled` once MFA is on.
-- `POST /auth/mfa/verify` (auth): body `{ code }` → `204`. This turns MFA on and **signs out every other browser**. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `409 mfa_already_enabled`.
-- Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2), even when two sign-ins race with the same code. After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`).
+- `POST /auth/mfa/verify` (auth): body `{ code, password }` → `204`. This turns MFA on and **signs out every other browser**, including a sign-in that was still in progress. The password is required, so someone holding only a session (a browser left signed in) can't turn MFA on and lock the owner out. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `401 invalid_credentials` (wrong password, with `fieldErrors.password`), `409 mfa_already_enabled`, and `429` after 10 wrong passwords in 15 minutes.
+- `POST /auth/mfa/disable` (auth): body `{ code, password }` → `204`. This turns MFA off, deletes the secret, and signs out every other browser. The code must be fresh, and wrong codes count toward the lockout. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled` (MFA is already off), `401 invalid_credentials`, `429`.
+- A lost authenticator has no self-service recovery yet. An administrator has to turn MFA off in the database.
+- Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2), even when two sign-ins race with the same code. After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`). The limit holds even for requests sent at the same moment.
 - The secret is stored encrypted with `TOKEN_ENCRYPTION_KEY`, like bank access tokens. Without a usable key, these endpoints return `503 mfa_unavailable`.
 - Once MFA is on, `POST /auth/login` also needs **`mfaCode`** (optional in `LoginInput`). Without it: `401 mfa_required`. Wrong: `401 invalid_mfa_code`. These 401s don't sign anyone out, because the frontend only treats `401 unauthorized` as a lost session.
 
@@ -406,7 +409,7 @@ Step 1: create a short-lived Plaid link token.
 
 - **Auth:** yes
 - **Body:** none
-- **200:** `LinkToken`: `{ linkToken, expiresAt, environment }`. `environment` is `sandbox`, `development`, or `production`. (The mock returns `"sandbox"` and a token that expires in 30 minutes.)
+- **200:** `LinkToken`: `{ linkToken, expiresAt, environment }`. `environment` is `sandbox` or `production` (`PLAID_ENV`; Plaid retired its Development environment in 2024, and the schema still accepts `development` for older backends). (The mock returns `"sandbox"` and a token that expires in 30 minutes.)
 - **Errors:** `401`. The mock never fails here. If Plaid can't be reached, `503 aggregator_unavailable` is the code that fits. (The mock-mode link dialog shows the error message and offers "Try again".)
 
 #### `POST /link/exchange`
@@ -970,7 +973,7 @@ cd ../frontend && VITE_API_MODE=http VITE_API_BASE_URL=http://127.0.0.1:8765/api
    | `GET /insights/plan` before generating → 404; after `POST`, the plan has all three SC-03 parts, steps numbered 1…n, the disclaimer, and the same `id` on the next GET | G-02, SC-03 |
    | `DELETE /me` → `GET /auth/me` returns 401 and the old credentials no longer work | DATA-USER |
 
-7. **Linking before Plaid Link is wired up.** The http-mode UI can't run Plaid Link yet (see [§3.3](#33-accounts-and-linking-plaid)). To test `POST /link/exchange`, create a sandbox public token with Plaid's sandbox API (`/sandbox/public_token/create`) and call the endpoint directly. Remember the `X-Requested-With: aura-economics` header.
+7. **Testing `/link/exchange` without the Plaid window** (optional). In http mode, "Link institution" opens the real Plaid Link (see [§3.3](#33-accounts-and-linking-plaid)); use Plaid's sandbox login `user_good` / `pass_good`. To test the endpoint on its own, create a sandbox public token with Plaid's sandbox API (`/sandbox/public_token/create`) and call the endpoint directly. Remember the `X-Requested-With: aura-economics` header.
 
 ---
 

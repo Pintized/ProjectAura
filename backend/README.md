@@ -49,8 +49,8 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `CORS_ORIGINS` | `http://localhost:5173` | Exact origins, comma separated. A wildcard is refused at startup (it cannot be combined with credentials). |
 | `COOKIE_SECURE` | `true` | Sets the `Secure` flag on the session cookie. Browsers accept it on `http://localhost`. |
 | `SESSION_IDLE_HOURS` / `SESSION_MAX_DAYS` | `24` / `14` | Inactivity timeout and absolute session lifetime. |
-| `TOKEN_ENCRYPTION_KEY` | none | Encrypts bank access tokens at rest. Required to link a bank. Comma-separate several keys to rotate (first encrypts, all decrypt). |
-| `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` | none, `sandbox` | Plaid credentials. Without them, linking returns `503 aggregator_unavailable`. |
+| `TOKEN_ENCRYPTION_KEY` | none | Encrypts bank access tokens and two-step secrets at rest. **Required as soon as Plaid keys are set**: startup refuses Plaid keys without it, and refuses a malformed key. Comma-separate several keys to rotate (first encrypts, all decrypt). |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` | none, `sandbox` | Plaid credentials. Without them, linking returns `503 aggregator_unavailable`. `PLAID_ENV` must be `sandbox` or `production`. |
 | `PLAID_PRODUCTS`, `PLAID_OPTIONAL_PRODUCTS` | `transactions`, `investments` | Products requested in the link token. |
 | `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS` | `10`, `50`, `900` | Wrong passwords allowed per (IP, email) and per IP in the window before `429 too_many_attempts`. |
@@ -95,7 +95,7 @@ python -m app.jobs refresh
 ## Tests and checks
 
 ```powershell
-pytest                                        # 203 tests, no network, no keys needed
+pytest                                        # 236 tests, no network, no keys needed
 python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
 node --experimental-strip-types contract/check.mts   # terminal 2: validates every response with the frontend's zod schemas
 ```
@@ -139,7 +139,15 @@ contract/check.mts   live contract check
 - **Dates:** "today", months and ranges use the current UTC date everywhere.
 - **Sessions:** the cookie holds a random token; only its SHA-256 is stored. Sign-in always issues a new session. Sessions end after 24 hours idle or 14 days total.
 - **Throttling:** too many wrong passwords per (IP, email) or per IP, or too many registrations per IP, return `429 too_many_attempts` with `Retry-After`. Unknown and known emails count the same way, so this reveals nothing about which accounts exist. The counters are in memory, which is fine for one server process; behind several, move them to Redis or the reverse proxy.
-- **Two-step sign-in (contract §3.1 extension):** `POST /auth/mfa/enroll` returns a secret and an `otpauth://` URL, and `POST /auth/mfa/verify` turns it on and signs out other browsers. Sign-in then needs `mfaCode`. Codes are single-use, even when two sign-ins race. Five wrong codes lock it for 15 minutes. The secret is encrypted with `TOKEN_ENCRYPTION_KEY`. The frontend has no MFA screen yet.
+- **Two-step sign-in (contract §3.1 extension):**
+  - `POST /auth/mfa/enroll` returns a secret and an `otpauth://` URL.
+  - `POST /auth/mfa/verify` `{ code, password }` turns it on and signs out other browsers, including a sign-in still in progress.
+  - `POST /auth/mfa/disable` `{ code, password }` turns it off.
+  - Sign-in then needs `mfaCode`. Codes are single-use, even when requests race, and five wrong codes lock it for 15 minutes, even when the codes are sent in parallel.
+  - The secret is encrypted with `TOKEN_ENCRYPTION_KEY`.
+  - The frontend has no MFA screen yet, and there is no recovery for a lost authenticator.
+- **Request bodies:** JSON only (415), at most 64 KB (413), camelCase keys only, and unknown keys are refused (422). Emails are stored as ASCII (punycode), lowercased.
+- **Plaid:** a category you set on a pending charge survives when the charge posts. If stored bank tokens can no longer be decrypted (the key was changed), refresh marks those accounts `error` (relink), and they can still be unlinked.
 - **Password rule:** the same as the frontend's form, with the same messages (10–128 characters, a letter and a number, no control characters).
 - **Old databases:** `create_all` never alters existing tables, so startup refuses a database that is missing columns and says how to fix it. For local SQLite, delete the file.
 - **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
@@ -156,6 +164,8 @@ contract/check.mts   live contract check
 | 405 | `method_not_allowed` | Wrong method for a known path. |
 | 429 | `too_many_attempts` | Sign-in or registration throttled, or two-step sign-in locked. Carries `Retry-After`. |
 | 401 | `mfa_required`, `invalid_mfa_code` | Sign-in for a user with two-step sign-in on: no code, or a wrong or reused code. |
-| 400 / 409 | `invalid_mfa_code`, `mfa_not_enrolled` / `mfa_already_enabled` | `POST /auth/mfa/verify` and `/auth/mfa/enroll`. |
+| 400 / 409 | `invalid_mfa_code`, `mfa_not_enrolled` / `mfa_already_enabled` | `POST /auth/mfa/verify`, `/disable` and `/enroll`. |
+| 401 | `invalid_credentials` | Wrong password sent to `/auth/mfa/verify` or `/disable` (`fieldErrors.password`). |
+| 413 / 415 | `payload_too_large` / `unsupported_media_type` | Body over 64 KB / not JSON. |
 | 503 | `mfa_unavailable` | Two-step secrets can't be encrypted or read (no usable `TOKEN_ENCRYPTION_KEY`). |
 | 500 | `internal_error` | Unexpected failure. Details are logged, never returned. |

@@ -110,7 +110,7 @@ Problems found by the checkpoints and fixed:
 
 - **Real providers were not exercised.** There were no Plaid or generator credentials in this environment. Both clients are tested against stand-in transports shaped like the real responses; a first run against the Plaid sandbox and a real key is still needed.
 - **The Plaid Link popup has not been tried in a real browser.** Its logic is covered by tests that stand in for Plaid's window, but the popup itself needs a manual run with `npm run dev:http`.
-- No login rate limiting or lockout, password reset, or MFA (contract section 8, item 7).
+- No password reset, no MFA screen in the frontend, and no recovery for a lost authenticator. Sign-in throttling, lockout and MFA were added in Task 8.
 - No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.
 - The sums-and-differences allowance in chat makes the figure check weak for small dollar amounts. It is a safety net, not proof.
 - No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.
@@ -148,4 +148,14 @@ This backend replaced the interim auth-only backend on that branch, which was PR
 - [x] **The password rule and messages match the frontend form** (found by the frontend's live contract test).
 
 Checks: 203 backend tests; `contract/check.mts` 38 of 38; the frontend's live contract test passes; frontend 359 tests. Each new protection was mutation-checked: removing it fails a test.
+
+**Review after the merge (2026-10-21).** An adversarial review (four reviewers, each checked by a skeptic) confirmed 27 findings, about 20 of them distinct. All are fixed:
+
+- [x] **Errors.** Errors are readable by the browser: unexpected errors become the 500 envelope inside CORS. Bodies must be JSON (415) and at most 64 KB (413). A 405 keeps `Allow`. The frontend-only `http_error` code is never sent.
+- [x] **Contract input rules from the interim backend, which the merge lost.** Emails are stored as ASCII/punycode and pass the frontend's `z.email()` rule. Request bodies are strict: unknown or snake_case keys get 422. Sign-in never returns 422 for odd emails or over-long passwords. Monthly income is capped. Display names and passwords use the frontend's rules and wording.
+- [x] **Throttling and MFA.** Throttling is atomic, with expired keys swept. MFA attempts are reserved atomically, so parallel requests can't exceed 5. Turning MFA on or off needs the password. There is a new `/auth/mfa/disable` endpoint. Session epochs sign out an in-progress password-only sign-in. Only ASCII digits are accepted in codes. A malformed encryption key gives 503 and refuses startup.
+- [x] **Plaid.** A manual category on a pending charge survives when the charge posts. Plaid keys without an encryption key refuse startup, and linking answers 503 before Plaid opens. A bank whose token no longer decrypts is marked `error` and can be unlinked. `PLAID_ENV` must be `sandbox` or `production`.
+- [x] **Plaid Link dialog.** "Try again" works after Plaid has opened and after the script failed to load.
+
+Checks after the fixes: 236 backend tests (each fix mutation-checked), `contract/check.mts`, and the frontend's live contract test.
 
