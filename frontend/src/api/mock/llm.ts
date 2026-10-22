@@ -299,6 +299,30 @@ export function answerQuestion(question: string, user: User, data: UserData, bud
     return "I don't see any linked accounts yet. Link an account from the Accounts page and I can answer questions about your spending, income, and budgets."
   }
 
+  // Balances, debt and investments: only totals by account type, never account names or numbers (contract §6.1).
+  const b = balances(data.accounts)
+  if (/credit card|card balance|\bdebt\b|\bowe\b/.test(q)) {
+    return b.debtCents > 0
+      ? `You owe ${money(b.debtCents)} on your credit cards. Paying the full statement balance each month avoids interest.`
+      : "You don't owe anything on credit cards right now."
+  }
+
+  if (/invest|portfolio|stocks?\b|bonds?\b|brokerage/.test(q)) {
+    const inv = computeInvestments(data, now)
+    if (inv.totalValueCents === 0) return "I don't see any investment accounts. Link a brokerage or retirement account to see your mix here."
+    const mix = inv.allocation.map((a) => `${formatPercent(a.ratio)} ${a.assetClass}`).join(', ')
+    return `Your investments are worth ${money(inv.totalValueCents)}: ${mix}. This is a snapshot, not a forecast of future returns.`
+  }
+
+  if (/balance|\bcash\b|checking|savings? account|in (my )?savings|how much (money )?(is|do i have)|money do i have/.test(q)) {
+    const byType = (type: string) => data.accounts.filter((a) => a.type === type).reduce((s, a) => s + a.currentBalanceCents, 0)
+    const count = `${data.accounts.length} linked account${data.accounts.length === 1 ? '' : 's'}`
+    return (
+      `You have ${money(b.cashCents)} in cash: ${money(byType('checking'))} in checking and ${money(byType('savings'))} in savings (across ${count}). ` +
+      `With ${money(b.investmentsCents)} in investments and ${money(b.debtCents)} owed on credit cards, your net worth is ${money(b.netWorthCents)}.`
+    )
+  }
+
   if (/net ?worth|how much .*(have|own)|worth/.test(q)) {
     const b = balances(data.accounts)
     return `Your net worth is ${money(b.netWorthCents)}: ${money(b.cashCents)} in cash, plus ${money(b.investmentsCents)} in investments, minus ${money(b.debtCents)} owed on credit cards.`
@@ -349,6 +373,21 @@ export function answerQuestion(question: string, user: User, data: UserData, bud
   }
 
   const category = CATEGORY_KEYWORDS.find(([, re]) => re.test(q))?.[0]
+
+  // The AI never sees raw transaction lists (contract §6.1), only the largest recent purchases. So it says so and
+  // points to the Transactions page instead of pretending to list them.
+  if (!category && /(recent|latest|last|previous|past|newest)\b.*\b(transactions?|purchases?|charges?|payments?)|\btransactions?\b/.test(q)) {
+    const largest = tx30
+      .filter(isSpending)
+      .sort((a, b) => a.amountCents - b.amountCents)
+      .slice(0, 5)
+      .map((t) => `• ${money(-t.amountCents)} at ${t.merchantName ?? t.description} on ${formatDate(t.date, 'short')}`)
+    return (
+      "I only see summaries of your accounts, not the full list of transactions. Open the Transactions page to see every one, newest first." +
+      (largest.length ? `\nYour largest purchases in the last 30 days were:\n${largest.join('\n')}` : '')
+    )
+  }
+
   if (category) {
     const r = sumSpending(tx30.filter((t) => t.category === category))
     const p = sumSpending(data.transactions.filter((t) => t.category === category && inRange(t, prev30.from, prev30.to)))
@@ -361,9 +400,18 @@ export function answerQuestion(question: string, user: User, data: UserData, bud
     return text
   }
 
+  if (/(how much|what).*\b(spen[dt]|spending)\b/.test(q)) {
+    const r = sumSpending(tx30)
+    const p = sumSpending(data.transactions.filter((t) => inRange(t, prev30.from, prev30.to)))
+    let text = `You spent ${money(r)} in the last 30 days (${period})`
+    text += p > 0 ? `, compared with ${money(p)} in the 30 days before (${r >= p ? 'up' : 'down'} ${formatPercent(Math.abs(r - p) / p)}).` : '.'
+    return text
+  }
+
   const firstName = user.displayName.split(' ')[0] ?? 'there'
   return (
     `Hi ${firstName}! I can answer questions about your linked accounts, for example:\n` +
+    '• "What are my balances?"\n' +
     '• "How much did I spend on dining this month?"\n' +
     '• "Where does most of my money go?"\n' +
     '• "Did anything unusual happen recently?"\n' +

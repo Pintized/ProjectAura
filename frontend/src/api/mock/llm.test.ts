@@ -4,6 +4,10 @@ import { daysLeftInMonth, daysLeftLabel } from '@/features/budgets/budgetForm'
 import { userData } from './compute'
 import { DEMO_EMAIL, getDb, toPublicUser } from './db'
 import { budgetTip, generatePlan } from './llm'
+import { accountsApi } from '../accounts'
+import { assistantApi } from '../assistant'
+import { formatMoney } from '@/lib/format'
+import { signInAsDemo } from '@/test/utils'
 
 /** The seeded demo user (goals: emergency fund, reduce spending, invest more; income $5,200) and their data. */
 async function demo() {
@@ -107,5 +111,83 @@ describe('generatePlan uses profile answers only when allowed (Scope FR19, FR-LL
     const unset = generatePlan({ ...user, monthlyIncomeCents: null }, data, true)
     expect(off.healthLabel).toBe(unset.healthLabel)
     expect(off.investmentComment.riskTolerance).toBeNull()
+  })
+})
+
+/* ------------------------------------------------------------------ demo Ask AI (UC-LLM-01) */
+
+// The demo's Ask AI answers the everyday questions people actually type, from the same summarized data the real
+// model gets (contract §6.1): totals by account type, never account names or numbers.
+const money = (cents: number) => formatMoney(cents, { whole: true })
+const ask = async (content: string) => (await assistantApi.send({ content })).reply.content
+const FALLBACK = /I can answer questions about your linked accounts/
+
+async function demoAccounts() {
+  await signInAsDemo()
+  const { items } = await accountsApi.list()
+  const total = (type: string) => items.filter((a) => a.type === type).reduce((s, a) => s + a.currentBalanceCents, 0)
+  return { items, checking: total('checking'), savings: total('savings'), credit: total('credit'), investment: total('investment') }
+}
+
+describe('demo Ask AI: everyday questions', () => {
+  it.each(['what is my balance', 'how much is in cash', 'How much money do I have in savings?'])('answers "%s" with balances by account type', async (question) => {
+    const a = await demoAccounts()
+    const reply = await ask(question)
+    expect(reply).not.toMatch(FALLBACK)
+    expect(reply).toContain(`${money(a.checking + a.savings)} in cash`)
+    expect(reply).toContain(`${money(a.checking)} in checking`)
+    expect(reply).toContain(`${money(a.savings)} in savings`)
+    expect(reply).toContain(`net worth is ${money(a.checking + a.savings + a.investment - a.credit)}`)
+  })
+
+  it('answers credit card and investment questions', async () => {
+    const a = await demoAccounts()
+    expect(await ask('How much do I owe on my credit card?')).toContain(`You owe ${money(a.credit)}`)
+    const inv = await ask('How are my investments doing?')
+    expect(inv).toMatch(/Your investments are worth \$[\d,]+: \d+% stocks/)
+  })
+
+  it('answers "previous 5 transactions" honestly: largest purchases, and where to see them all', async () => {
+    await signInAsDemo()
+    for (const question of ['previous 5 transactions', 'show my recent purchases', 'last transactions']) {
+      const reply = await ask(question)
+      expect(reply).toContain('Open the Transactions page')
+      const lines = reply.split('\n').filter((l) => l.startsWith('• '))
+      expect(lines.length).toBeGreaterThan(0)
+      expect(lines.length).toBeLessThanOrEqual(5)
+      for (const line of lines) expect(line).toMatch(/^• \$[\d,]+ at .+ on \w{3} \d{1,2}/)
+    }
+  })
+
+  it('answers a total-spending question', async () => {
+    await signInAsDemo()
+    expect(await ask('How much did I spend?')).toMatch(/^You spent \$[\d,]+ in the last 30 days/)
+  })
+
+  it('still routes category questions to the category, not to the new answers', async () => {
+    await signInAsDemo()
+    expect(await ask('How much did I spend on dining this month?')).toMatch(/on dining out in the last 30 days/)
+    expect(await ask('show my recent grocery purchases')).toMatch(/on groceries in the last 30 days/)
+    expect(await ask('How much am I saving?')).toMatch(/you kept about \d+% of your income/)
+  })
+
+  it('greets a "hi" with examples that include balances', async () => {
+    await signInAsDemo()
+    const reply = await ask('hi')
+    expect(reply).toMatch(/^Hi Jordan! I can answer questions/)
+    expect(reply).toContain('"What are my balances?"')
+  })
+
+  it('never names an account or shows its mask (contract §6.1)', async () => {
+    const { items } = await demoAccounts()
+    const replies = await Promise.all(
+      ['what is my balance', 'previous 5 transactions', 'How much do I owe on my credit card?', 'How are my investments doing?'].map(ask),
+    )
+    for (const reply of replies) {
+      for (const account of items) {
+        expect(reply).not.toContain(account.name)
+        expect(reply).not.toContain(account.mask)
+      }
+    }
   })
 })
