@@ -20,8 +20,8 @@ os.environ["TOKEN_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 import uvicorn  # noqa: E402
 from fastapi import APIRouter  # noqa: E402
 
+from app.deps import get_llm  # noqa: E402
 from app.main import create_app  # noqa: E402
-from app.services.llm import get_llm  # noqa: E402
 from app.services.plaid_client import get_plaid  # noqa: E402
 from tests.fakes import FakeLLM, FakePlaid  # noqa: E402
 

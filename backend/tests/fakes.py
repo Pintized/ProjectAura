@@ -4,7 +4,8 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from app.services.llm import LLMUnavailable
+from llm_api import LLMUnavailable
+
 from app.services.plaid_client import PlaidError, RawAccount, RawHolding, RawTransaction, TransactionDelta
 
 D = Decimal

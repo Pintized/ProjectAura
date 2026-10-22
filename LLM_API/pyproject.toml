@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aura-llm-api"
+version = "1.0.0"
+description = "Aura Economics' connection to the language model: API key lookup, model choice, the gateway, grounding rules, and the Ask AI assistant."
+requires-python = ">=3.13"
+dependencies = ["anthropic==1.17.0"]
+
+[tool.setuptools]
+packages = ["llm_api"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

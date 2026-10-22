@@ -1,18 +1,18 @@
 """Budgets: one monthly limit per spending category, with spent / level computed for the requested month."""
 
 from fastapi import APIRouter, Depends, Response
+from llm_api import LLMGateway
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
 from app.db import get_db
-from app.deps import current_user
+from app.deps import current_user, get_llm
 from app.errors import ApiError, not_found
 from app.models import Budget, User
 from app.schemas import BudgetList, BudgetStatusOut, CreateBudgetInput, UpdateBudgetInput
 from app.services import finance
 from app.services.budget_tips import TipSession
-from app.services.llm import LLMGateway, get_llm
 
 router = APIRouter(tags=["budgets"])
 

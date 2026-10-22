@@ -1,3 +1,6 @@
 # OS / editor files (frontend/.gitignore covers the app itself)
 .DS_Store
 Thumbs.db
+
+# Secrets: the Anthropic API key file (see LLM_API/README.md). Ignored in every directory.
+APIKey.txt

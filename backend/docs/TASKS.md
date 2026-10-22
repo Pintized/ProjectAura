@@ -76,7 +76,7 @@ Problems found by the checkpoints and fixed:
 
 - [x] Masked, aggregated context builder, the only data sent to the generator (`app/services/context.py`)
 - [x] Plan: numbers and structure computed on the server (savings goal, spending adjustment, investment comment, steps ordered by goals); wording generated, validated, retried once; replaces the old plan only on success (`app/services/plan.py`)
-- [x] Assistant: recent turns sent as conversation, user text kept out of the instruction prompt, both messages saved together or not at all (`app/services/assistant.py`)
+- [x] Assistant: recent turns sent as conversation, user text kept out of the instruction prompt, both messages saved together or not at all (`app/services/assistant.py`; the prompt and reply loop moved to `LLM_API/llm_api/assistant.py` in Task 9)
 - [x] Required disclaimer on every generated output
 - [x] Generated figures checked against supplied data; text promising that the app moves money is rejected
 - [x] Profile answers shared only while `aiUsesProfile` is on; when off, income is estimated from deposits and step order is the default
@@ -159,3 +159,18 @@ Checks: 203 backend tests; `contract/check.mts` 38 of 38; the frontend's live co
 
 Checks after the fixes: 236 backend tests (each fix mutation-checked), `contract/check.mts`, and the frontend's live contract test.
 
+## Task 9: Ask AI's model calls moved into `LLM_API` (2026-10-22, Kalvin)
+
+Everything that talks to the model moved into a new package, [`LLM_API`](../../LLM_API/README.md) (`llm_api`), which this backend installs in editable mode (`-e ../LLM_API`). The backend keeps the routes, the database and `context.py`, the boundary of what the model sees.
+
+- [x] **Model switched** (set once, in `LLM_API/llm_api/config.py`) at `low` effort. Medium was measured at up to 9.1 s per Ask AI reply against a 12 s timeout.
+- [x] **Key read from `LLM_API/APIKey.txt`** (git-ignored, mode 600), then `APIKey.txt` at the repo root, then `ANTHROPIC_API_KEY`. `LLM_API_KEY_FILE` replaces the file locations. The key is never logged or put in a repr.
+- [x] **Moved:** `app/services/llm.py` and `grounding.py` are now `llm_api.gateway` and `llm_api.grounding`. `context.figures_in` is now `llm_api.grounding.figures_in`. The Ask AI prompt and reply loop are now `llm_api.assistant`. `get_llm` is now in `app/deps.py`. Plan and budget tips keep their prompts here but call the same gateway.
+- [x] **Model handling.** The gateway adds thinking room to `max_tokens` and reads only text blocks. A refusal becomes `LLMRefused`: Ask AI answers a polite fixed reply (201, saved), and the plan and tips treat it as a failure. A cut-off becomes `LLMCutOff`: Ask AI retries once for a shorter answer, and a cut-off is never shown or cached.
+- [x] **The model is never named to users.** Plans record and the Plan page shows `MODEL_LABEL` (`aura-ai`) instead of the model id, which keeps NFR15's "which model and prompt" line without naming the model. The model id appears only in `LLM_API/llm_api/config.py`.
+- [x] **Ask AI replies are plain text with `•` bullets**, because the chat bubble shows text as written and screen readers read it aloud.
+- [x] **Review (2026-10-22).** An adversarial review ran four reviewers, each checked by a skeptic, plus 16 live calls. It confirmed 9 findings, left 3 uncertain and refuted 1, and the live calls added 3 issues. Fixed: a commented-out key in the key file no longer wins; the 401 log names the real key source; a model other than the default is logged as a warning, and the docs say to remove the old `LLM_MODEL` line from an existing `.env`; a cut-off reply is retried for a shorter answer; rejected replies are logged; the smoke check honours `LLM_*` environment variables and has `--timeout`; text in the context is marked as data; plus docs. Not changed, by design: a key file without an `sk-ant-` key yields its first value (proxy keys rely on this).
+
+Open, for the team: the figure check allows only context figures and sums or differences of two of them, within $1. So a correct what-if ("half of $248 is $124") is rejected, while about 30% of random whole-dollar amounts up to $1,000 pass by chance. The retry note now steers what-ifs to words, which turned one such question into a correct answer in 1 of 2 live runs; the other still got 503. Changing the rule itself is a product decision (FR-LLM-002).
+
+Checks: 232 backend tests, 60 LLM_API tests, `contract/check.mts` 38 of 38, and a live end-to-end run of Ask AI, a tip and a plan on the live model.

@@ -9,14 +9,14 @@ import logging
 import time
 from datetime import date
 
+from llm_api import LLMGateway, LLMUnavailable
+from llm_api.grounding import AI_DISCLAIMER, SYSTEM_RULES, money, ungrounded_amounts
 from sqlalchemy.orm import Session as DbSession
 
 from app.db import utcnow
 from app.models import Budget, BudgetTip
 from app.schemas import AiText
 from app.services.finance import BudgetFigures, days_left_in_month, month_of
-from app.services.grounding import AI_DISCLAIMER, SYSTEM_RULES, money, ungrounded_amounts
-from app.services.llm import LLMGateway, LLMUnavailable
 
 log = logging.getLogger("aura_economics.tips")
 

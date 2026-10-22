@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from llm_api.config import DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECONDS, EFFORT_LEVELS
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from typing import Annotated
@@ -42,9 +43,12 @@ class Settings(BaseSettings):
     mfa_max_failures: int = 5  # wrong codes at sign-in before a lockout
     mfa_lockout_seconds: int = 15 * 60
 
+    # Language model (LLM_API/README.md). The key is read from LLM_API/APIKey.txt; ANTHROPIC_API_KEY is the fallback.
     anthropic_api_key: str | None = None
-    llm_model: str = "claude-sonnet-5-5"
-    llm_timeout_seconds: float = 12
+    llm_api_key_file: str | None = None  # read the key from this file instead (and only from it)
+    llm_model: str = DEFAULT_MODEL
+    llm_effort: str = DEFAULT_EFFORT
+    llm_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
 
     @field_validator("cors_origins", "plaid_products", "plaid_optional_products", mode="before")
     @classmethod
@@ -61,7 +65,15 @@ class Settings(BaseSettings):
             raise ValueError("PLAID_ENV must be sandbox or production")
         return value
 
-    @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", mode="after")
+    @field_validator("llm_effort", mode="before")
+    @classmethod
+    def _llm_effort(cls, value):
+        value = str(value).strip().lower()
+        if value not in EFFORT_LEVELS:
+            raise ValueError(f"LLM_EFFORT must be one of: {', '.join(EFFORT_LEVELS)}")
+        return value
+
+    @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", "llm_api_key_file", mode="after")
     @classmethod
     def _blank_is_none(cls, value):
         return value or None

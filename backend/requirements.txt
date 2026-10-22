@@ -8,5 +8,6 @@ argon2-cffi==25.1.0
 cryptography==50.0.2
 httpx==0.28.1
 pyotp==2.9.0
-anthropic==1.17.0
 pytest==9.1.1
+# Everything that talks to the language model lives in ../LLM_API (it pins the anthropic SDK). Run pip from backend/ so the path resolves.
+-e ../LLM_API

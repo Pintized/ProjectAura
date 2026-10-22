@@ -1,15 +1,18 @@
-"""The code that talks to Plaid and the text-generation provider, exercised against stand-in transports."""
+"""The code that talks to Plaid, and the wiring to the language model, exercised against stand-in transports.
+The language-model gateway itself is tested in LLM_API/tests."""
 
 import json
 import logging
+import os
 from decimal import Decimal
-from types import SimpleNamespace
 
 import httpx
 import pytest
+from llm_api import AnthropicLLM, DisabledLLM
+from pydantic import ValidationError
 
-from app.config import Settings
-from app.services.llm import AnthropicLLM, DisabledLLM, LLMUnavailable
+from app import deps
+from app.config import Settings, get_settings
 from app.services.plaid_client import PlaidError, PlaidHttpClient, UnconfiguredPlaid
 from app.services.sync import normalize_mask, to_cents
 
@@ -185,56 +188,54 @@ def _txn(tid, amount=12.5):
             "pending": False, "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_GROCERIES"}}  # fmt: skip
 
 
-# ------------------------------------------------------------------ text-generation provider
+# ------------------------------------------------------------------ language-model wiring
 
 
-class StubClient:
-    def __init__(self, result=None, error=None):
-        self.calls = []
-        self.messages = SimpleNamespace(create=self._create)
-        self._result, self._error = result, error
-
-    def _create(self, **kwargs):
-        self.calls.append(kwargs)
-        if self._error:
-            raise self._error
-        return self._result
+@pytest.fixture
+def fresh_llm(monkeypatch):
+    """deps.get_llm, built from scratch from the settings this test sets."""
+    monkeypatch.setattr(deps, "_llm", None)
+    get_settings.cache_clear()
+    yield deps.get_llm
+    get_settings.cache_clear()
 
 
-def provider(stub):
-    llm = AnthropicLLM(Settings(anthropic_api_key="key-for-tests", llm_model="test-model"))
-    llm._client = stub
-    return llm
+def test_llm_is_built_from_the_key_file_and_the_settings(fresh_llm, tmp_path, monkeypatch):
+    key_file = tmp_path / "APIKey.txt"
+    key_file.write_text("sk-ant-test-from-file\n")
+    monkeypatch.setenv("LLM_API_KEY_FILE", str(key_file))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-from-env")  # the file wins
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    monkeypatch.setenv("LLM_EFFORT", "Medium")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "7")
+    llm = fresh_llm()
+    assert isinstance(llm, AnthropicLLM) and llm.is_enabled() is True
+    assert (llm.model, llm.effort, llm._client.api_key) == ("test-model", "medium", "sk-ant-test-from-file")
+    assert llm._client.timeout == 7 and llm._client.max_retries == 0  # a failure surfaces promptly
+    assert fresh_llm() is llm  # built once per process
 
 
-def test_provider_call_shape_and_text_extraction():
-    stub = StubClient(SimpleNamespace(content=[SimpleNamespace(type="text", text=" Hello "), SimpleNamespace(type="tool_use"), SimpleNamespace(type="text", text="there")]))
-    llm = provider(stub)
-    assert llm.complete(system="rules", messages=[{"role": "user", "content": "q"}], max_tokens=50) == "Hello there"  # text blocks only, joined, ends trimmed
-    call = stub.calls[0]
-    assert (call["model"], call["max_tokens"], call["system"], call["messages"]) == ("test-model", 50, "rules", [{"role": "user", "content": "q"}])
-    assert llm.model == "test-model" and llm.is_enabled() is True
+def test_llm_falls_back_to_the_env_key_and_switches_off_without_one(fresh_llm, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY_FILE", os.devnull)  # an empty key file
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-from-env")
+    assert fresh_llm()._client.api_key == "sk-ant-test-from-env"
+
+    monkeypatch.setattr(deps, "_llm", None)
+    get_settings.cache_clear()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    off = fresh_llm()
+    assert isinstance(off, DisabledLLM) and off.is_enabled() is False
 
 
-@pytest.mark.parametrize("error", [TimeoutError("slow"), ConnectionError("down"), RuntimeError("500"), ValueError("bad")])
-def test_any_provider_failure_becomes_unavailable(error):
-    with pytest.raises(LLMUnavailable):
-        provider(StubClient(error=error)).complete(system="s", messages=[{"role": "user", "content": "q"}], max_tokens=10)
+def test_llm_settings():
+    from llm_api.config import DEFAULT_MODEL
 
-
-def test_empty_provider_reply_is_unavailable():
-    with pytest.raises(LLMUnavailable):
-        provider(StubClient(SimpleNamespace(content=[]))).complete(system="s", messages=[{"role": "user", "content": "q"}], max_tokens=10)
-
-
-def test_disabled_provider_and_key_handling():
-    off = DisabledLLM()
-    assert off.is_enabled() is False
-    with pytest.raises(LLMUnavailable):
-        off.complete(system="s", messages=[], max_tokens=1)
+    assert Settings.model_fields["llm_model"].default == DEFAULT_MODEL
     assert Settings(anthropic_api_key="").anthropic_api_key is None  # a blank key means "off", not an empty credential
-    client = AnthropicLLM(Settings(anthropic_api_key="k", llm_timeout_seconds=7))
-    assert client._client.timeout == 7 and client._client.max_retries == 0  # a failure surfaces promptly
+    assert Settings(llm_api_key_file="").llm_api_key_file is None
+    assert Settings(llm_effort=" LOW ").llm_effort == "low"
+    with pytest.raises(ValidationError):
+        Settings(llm_effort="extreme")
 
 
 # ------------------------------------------------------------------ card payments are transfers

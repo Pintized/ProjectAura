@@ -3,17 +3,17 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Response
+from llm_api import LLMGateway, LLMUnavailable
+from llm_api.grounding import AI_DISCLAIMER
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.db import get_db, utcnow
-from app.deps import current_user
+from app.deps import current_user, get_llm
 from app.errors import ApiError
 from app.models import Account, ChatMessage, User
 from app.schemas import ChatHistory, SendMessageInput, SendMessageResult
 from app.services.assistant import answer_question
-from app.services.grounding import AI_DISCLAIMER
-from app.services.llm import LLMGateway, LLMUnavailable, get_llm
 from app.services.users import get_preferences
 
 router = APIRouter(tags=["assistant"])

@@ -56,7 +56,8 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `LOGIN_MAX_FAILURES`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS` | `10`, `50`, `900` | Wrong passwords allowed per (IP, email) and per IP in the window before `429 too_many_attempts`. |
 | `REGISTER_MAX_PER_IP`, `REGISTER_WINDOW_SECONDS` | `20`, `3600` | Registrations allowed per IP in the window. |
 | `MFA_ISSUER_NAME`, `MFA_MAX_FAILURES`, `MFA_LOCKOUT_SECONDS` | `Aura Economics`, `5`, `900` | The name authenticator apps show; wrong two-step codes before a lockout, and its length. |
-| `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS` | none, `claude-sonnet-5-5`, `12` | Text-generation provider for the plan, budget tips and assistant. Without a key those return `503 llm_unavailable`; everything else works. |
+| `LLM_MODEL`, `LLM_EFFORT`, `LLM_TIMEOUT_SECONDS` | LLM_API's default, `low`, `12` | The model behind the assistant ("Ask AI"), the plan and budget tips; how much it thinks before answering (`low` to `max`); and the per-call timeout. The code that calls it is in [`../LLM_API`](../LLM_API/README.md). A `.env` copied from the old example still sets `LLM_MODEL`: delete that line. |
+| `LLM_API_KEY_FILE`, `ANTHROPIC_API_KEY` | none, none | The Anthropic key is read from `LLM_API/APIKey.txt` (or `APIKey.txt` at the repository root). `LLM_API_KEY_FILE` names a different file to read instead; `ANTHROPIC_API_KEY` is used only when no file holds a key. Without a key the assistant and plan return `503 llm_unavailable` and budgets come back without tips; everything else works. |
 
 Generate an encryption key:
 
@@ -95,7 +96,9 @@ python -m app.jobs refresh
 ## Tests and checks
 
 ```powershell
-pytest                                        # 236 tests, no network, no keys needed
+pytest                                        # 232 tests, no network, no keys needed
+cd ../LLM_API; python -m pytest; cd ../backend   # 60 tests for the LLM_API package (same venv), no network
+python -m llm_api.smoke                       # one live Ask AI call to the model: checks the key and the model (not read from .env)
 python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
 node --experimental-strip-types contract/check.mts   # terminal 2: validates every response with the frontend's zod schemas
 ```
@@ -113,7 +116,7 @@ app/
   schemas.py         camelCase request/response models
   errors.py          error envelope and handlers
   security.py        argon2id hashing, session token hashing, token encryption
-  deps.py            current user, session cookie helpers
+  deps.py            current user, session cookie helpers, the language model (get_llm)
   middleware.py      CSRF header check
   jobs.py            scheduled refresh
   ratelimit.py       in-memory sign-in and registration throttling
@@ -125,14 +128,15 @@ app/
     finance.py       summary, investments, budget calculations
     context.py       the masked, aggregated data the generator may see
     plan.py          financial plan (server-computed numbers + generated wording)
-    assistant.py     chat answers
+    assistant.py     chat: the user's context and recent messages, handed to llm_api.assistant
     budget_tips.py   tips for budgets at 95%+
-    grounding.py     shared rules, figure checking
-    llm.py           text-generation gateway
     mfa.py           two-step sign-in codes (TOTP)
 tests/               pytest suite and test doubles
 contract/check.mts   live contract check
 ```
+
+The code that talks to the language model (the gateway, the grounding rules and figure checks, the assistant's prompt and reply loop)
+lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs in editable mode.
 
 ## Behaviour worth knowing
 

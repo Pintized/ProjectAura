@@ -10,6 +10,7 @@ os.environ.update(
         "PLAID_CLIENT_ID": "",
         "PLAID_SECRET": "",
         "ANTHROPIC_API_KEY": "",
+        "LLM_API_KEY_FILE": os.devnull,  # an always-empty key file: tests never pick up a real LLM_API/APIKey.txt
         "POST_LINK_REFRESH_DELAY_SECONDS": "-1",  # the follow-up refresh is switched on only by the tests that cover it
     }
 )
@@ -22,10 +23,10 @@ os.environ["TOKEN_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
 from app import db as app_db  # noqa: E402
 from app.config import get_settings  # noqa: E402
+from app.deps import get_llm  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import Base  # noqa: E402
 from app.ratelimit import limiter  # noqa: E402
-from app.services.llm import get_llm  # noqa: E402
 from app.services.plaid_client import get_plaid  # noqa: E402
 from tests.fakes import FakeLLM, FakePlaid  # noqa: E402
 

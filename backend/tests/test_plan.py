@@ -2,6 +2,8 @@ import json
 
 from sqlalchemy import func, select
 
+from llm_api import MODEL_LABEL
+
 from app.models import FinancialPlan
 from app.services.finance import add_months, today
 from tests.conftest import new_client, register
@@ -74,7 +76,7 @@ def test_plan_has_every_required_part(linked, llm):
     p = r.json()
     assert set(p) == PLAN_KEYS
     assert p["disclaimer"] == DISCLAIMER
-    assert (p["model"], p["promptVersion"]) == ("fake-model", "plan-v1")
+    assert (p["model"], p["promptVersion"]) == (MODEL_LABEL, "plan-v1")  # a neutral label, never the model id
     assert p["generatedAt"].endswith("Z") and p["dataAsOf"].endswith("Z")
     assert p["healthLabel"] in {"needs_attention", "on_track", "strong"}
     assert set(p["savingsGoal"]) == {"title", "targetCents", "currentCents", "monthlyContributionCents", "targetDate", "rationale"}  # SC-03

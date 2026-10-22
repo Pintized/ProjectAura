@@ -1,0 +1,9 @@
+# The Anthropic API key: never commit it (the repository root .gitignore also covers it)
+APIKey.txt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+.pytest_cache/

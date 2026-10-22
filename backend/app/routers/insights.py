@@ -1,15 +1,15 @@
 """The financial plan: read the latest, or generate a new one."""
 
 from fastapi import APIRouter, Depends
+from llm_api import LLMGateway, LLMUnavailable
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app.db import get_db, utcnow
-from app.deps import current_user
+from app.deps import current_user, get_llm
 from app.errors import ApiError, not_found
 from app.models import Account, FinancialPlan, User
 from app.schemas import FinancialPlanOut
-from app.services.llm import LLMGateway, LLMUnavailable, get_llm
 from app.services.plan import generate_plan
 from app.services.users import get_preferences
 

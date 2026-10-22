@@ -1,8 +1,9 @@
-"""Shared request dependencies: the signed-in user and session-cookie helpers."""
+"""Shared request dependencies: the signed-in user, session-cookie helpers, and the language model."""
 
 from datetime import timedelta
 
 from fastapi import Depends, Request, Response
+from llm_api import LLMGateway, build_gateway
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session as DbSession
 
@@ -92,3 +93,16 @@ def current_user(
         row.last_seen_at = now
         db.commit()
     return user
+
+
+_llm: LLMGateway | None = None
+
+
+def get_llm() -> LLMGateway:
+    """The language model from LLM_API, built once from the settings. Tests replace it with a fake."""
+    global _llm
+    if _llm is None:
+        s = get_settings()
+        _llm = build_gateway(model=s.llm_model, effort=s.llm_effort, timeout_seconds=s.llm_timeout_seconds,
+                             key_file=s.llm_api_key_file, fallback_key=s.anthropic_api_key)  # fmt: skip
+    return _llm

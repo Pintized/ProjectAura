@@ -3,7 +3,8 @@
 This module is the ONLY place that decides what leaves the server for the model. It builds a small JSON
 document from totals and averages. It never includes: account numbers or masks, account or institution names,
 account/transaction/user ids, the email address, the surname, bank credentials, or raw transaction lists.
-Money appears as dollar numbers under keys ending in "Dollars" so figures in the output can be checked against it.
+Money appears as dollar numbers under keys ending in "Dollars" so figures in the output can be checked against it
+(llm_api.grounding.figures_in).
 """
 
 import re
@@ -103,21 +104,3 @@ def build_context(db: DbSession, user: User, prefs: Preference, *, include_name:
             profile["selfReportedMonthlyIncomeDollars"] = dollars(user.monthly_income_cents)
         context["profile"] = profile
     return context
-
-
-def figures_in(obj) -> set[int]:
-    """Every dollar figure in a document, in cents: the set that generated text is checked against."""
-    found: set[int] = set()
-
-    def walk(node, key=""):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                walk(v, k)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v, key)
-        elif isinstance(node, (int, float)) and not isinstance(node, bool) and key.endswith("Dollars"):
-            found.add(round(node * 100))
-
-    walk(obj)
-    return found

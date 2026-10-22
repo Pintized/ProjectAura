@@ -13,6 +13,8 @@ import math
 import re
 from datetime import date, datetime
 
+from llm_api import MODEL_LABEL, LLMGateway, LLMUnavailable
+from llm_api.grounding import AI_DISCLAIMER, SYSTEM_RULES, dollar_amounts_in, extract_json, figures_in, money, ungrounded_amounts
 from sqlalchemy import delete
 from sqlalchemy.orm import Session as DbSession
 
@@ -20,9 +22,7 @@ from app.models import FinancialPlan, Preference, User, new_id
 from app.schemas import FinancialPlanOut
 from app.services import finance
 from app.services.budget_tips import CATEGORY_LABEL
-from app.services.context import build_context, dollars, figures_in
-from app.services.grounding import AI_DISCLAIMER, SYSTEM_RULES, dollar_amounts_in, extract_json, money, ungrounded_amounts
-from app.services.llm import LLMGateway, LLMUnavailable
+from app.services.context import build_context, dollars
 
 PROMPT_VERSION = "plan-v1"
 
@@ -331,7 +331,7 @@ def generate_plan(db: DbSession, user: User, prefs: Preference, llm: LLMGateway,
             "id": plan_id,
             "generated_at": now,
             "data_as_of": skeleton["dataAsOf"],
-            "model": llm.model,
+            "model": MODEL_LABEL,
             "prompt_version": PROMPT_VERSION,
             "summary": narrative["summary"],
             "health_label": skeleton["healthLabel"],
@@ -359,7 +359,7 @@ def generate_plan(db: DbSession, user: User, prefs: Preference, llm: LLMGateway,
     # Only now touch the database: replace the previous plan with the new one in a single commit.
     db.execute(delete(FinancialPlan).where(FinancialPlan.user_id == user.id))
     row = FinancialPlan(
-        id=plan_id, user_id=user.id, generated_at=now, model=llm.model, prompt_version=PROMPT_VERSION,
+        id=plan_id, user_id=user.id, generated_at=now, model=MODEL_LABEL, prompt_version=PROMPT_VERSION,
         body=body.model_dump(mode="json", by_alias=True),
     )  # fmt: skip
     db.add(row)
