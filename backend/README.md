@@ -85,6 +85,19 @@ Imports follow these rules: amounts are converted to integer cents and the sign 
 categories map onto the 13 app categories; credit-card payment lines that Plaid labels as a generic loan payment (for example "AUTOMATIC PAYMENT - THANK YOU") count as transfers, not spending; a category the user set by hand is never overwritten by a later sync; accounts without a
 usable 2-4 character mask, loan accounts and non-USD accounts are skipped.
 
+## Demo data without Plaid (development only)
+
+To try every page, including the real AI, before Plaid keys are set up, create a demo user with fabricated linked
+accounts (business rule BR-001):
+
+```bash
+python -m app.demo_seed      # from backend/, with the same .env as the server; run again for fresh data
+```
+
+It prints the sign-in to use on the frontend in http mode; it's the same login as the frontend's mock demo
+(Jordan Rivera). The data goes through the normal import code, so balances, budgets, the plan and Ask AI behave as
+they would with a linked bank. Refresh leaves the demo banks alone. It refuses to run when `APP_ENV=production`.
+
 ## Scheduled refresh
 
 Users with `refreshCadence: "daily"` are refreshed by a job; run it from a scheduler (Task Scheduler or cron) once a day:
@@ -96,7 +109,7 @@ python -m app.jobs refresh
 ## Tests and checks
 
 ```powershell
-pytest                                        # 232 tests, no network, no keys needed
+pytest                                        # 239 tests, no network, no keys needed
 cd ../LLM_API; python -m pytest; cd ../backend   # 60 tests for the LLM_API package (same venv), no network
 python -m llm_api.smoke                       # one live Ask AI call to the model: checks the key and the model (not read from .env)
 python -m tests.contract_server               # terminal 1: the real API over HTTP, with stand-ins for Plaid and the generator
@@ -119,6 +132,7 @@ app/
   deps.py            current user, session cookie helpers, the language model (get_llm)
   middleware.py      CSRF header check
   jobs.py            scheduled refresh
+  demo_seed.py       development-only demo user with fabricated linked accounts
   ratelimit.py       in-memory sign-in and registration throttling
   routers/           auth, profile, accounts, transactions, summary, budgets, insights, assistant
   services/

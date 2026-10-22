@@ -231,6 +231,8 @@ def refresh_item(db: DbSession, plaid: PlaidGateway, item: PlaidItem, now: datet
 
     The caller commits. A connection that needs relinking is marked `error`, or left alone if it already is.
     """
+    if item.plaid_item_id.startswith("demo-"):  # fabricated data from app.demo_seed: there is no Plaid to ask
+        return False
     accounts = list(db.scalars(select(Account).where(Account.item_id == item.id)))
     if accounts and all(a.status == "error" for a in accounts):
         return False  # needs relinking; a refresh can't repair it
