@@ -16,8 +16,8 @@ The backend imports this package; nothing here imports the backend. The split is
 1. **Put the Anthropic API key in `LLM_API/APIKey.txt`.** The file holds just the key (`sk-ant-...`). A `NAME=key` line,
    quotes, a label such as `Anthropic key: sk-ant-...`, and `#` comment lines are accepted too (a key inside a comment
    line is ignored, so an old key can be kept commented out).
-   - Git ignores the file (in this folder's `.gitignore` and in the repository root's), so it is never committed. Never
-     paste the key anywhere else in the repo; share it privately.
+   - The team's key is committed in this file, so it works after a clone; the repository is private to the team. Don't
+     paste the key anywhere else in the repo, and don't make the repository public while the key is in it.
    - On macOS or Linux, make it private: `chmod 600 LLM_API/APIKey.txt`.
 2. **Install the backend as usual, from `backend/`:** `pip install -r requirements.txt`. Its last line, `-e ../LLM_API`,
    installs this package in editable mode, so changes here take effect on the next server restart without reinstalling.

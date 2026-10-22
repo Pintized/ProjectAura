@@ -46,7 +46,7 @@ cd frontend
 npm run dev:http                   # http://localhost:5173, talks to the backend
 ```
 
-Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent. **Keys stay in `backend/.env` and `LLM_API/APIKey.txt`**, which git ignores. Never commit Plaid or Anthropic keys; share them privately.
+Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent. **Plaid keys stay in `backend/.env`**, which git ignores; never commit them. The team's Anthropic key is committed in `LLM_API/APIKey.txt` (the repository is private to the team).
 
 ## Requirement documents
 

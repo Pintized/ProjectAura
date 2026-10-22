@@ -2,5 +2,5 @@
 .DS_Store
 Thumbs.db
 
-# Secrets: the Anthropic API key file (see LLM_API/README.md). Ignored in every directory.
-APIKey.txt
+# A stray copy of the API key file at the repository root. The team key itself is committed at LLM_API/APIKey.txt.
+/APIKey.txt
