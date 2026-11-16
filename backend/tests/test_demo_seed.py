@@ -10,11 +10,15 @@ from app.demo_seed import DEMO_EMAIL, DEMO_PASSWORD, seed_demo
 from app.models import Account, PlaidItem, User
 
 API = "/api/v1"
-NOW = datetime(2026, 10, 22, 17, 0, tzinfo=timezone.utc)
+
+
+def now() -> datetime:
+    """The pages read "the last 30 days" from the real clock, so the demo must be seeded relative to it too."""
+    return datetime.now(timezone.utc)
 
 
 def seeded_client(client, db_session):
-    seed_demo(db_session, now=NOW)
+    seed_demo(db_session, now=now())
     db_session.commit()
     r = client.post(f"{API}/auth/login", json={"email": DEMO_EMAIL, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
@@ -73,7 +77,7 @@ def test_demo_accounts_can_be_unlinked_and_the_account_deleted(client, db_sessio
 
 def test_seeding_again_replaces_the_demo_user(client, db_session):
     seeded_client(client, db_session)
-    seed_demo(db_session, now=NOW)
+    seed_demo(db_session, now=now())
     db_session.commit()
     assert db_session.scalar(select(func.count()).select_from(User).where(User.email == DEMO_EMAIL)) == 1
     assert db_session.scalar(select(func.count()).select_from(Account)) == 4
