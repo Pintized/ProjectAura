@@ -7,6 +7,8 @@
     "dev": "vite",
     "dev:http": "vite --mode http",
     "build": "tsc -b && vite build",
+    "build:http": "tsc -b && vite build --mode http",
+    "build:demo": "tsc -b && vite build --mode demo",
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "test": "vitest run",

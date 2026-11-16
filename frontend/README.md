@@ -59,7 +59,9 @@ Mock data is saved in your browser's `localStorage`, so it survives reloads. To 
 | --- | --- | --- |
 | `npm run dev` | `vite` | Dev server at http://localhost:5173 in **mock mode** |
 | `npm run dev:http` | `vite --mode http` | Dev server that talks to the **real backend** (loads `.env.http`) |
-| `npm run build` | `tsc -b && vite build` | Type-check, then build for production into `dist/` |
+| `npm run build:http` | `tsc -b && vite build --mode http` | Type-check, then build for the real backend into `dist/` (set `VITE_API_BASE_URL`) |
+| `npm run build:demo` | `tsc -b && vite build --mode demo` | Type-check, then build a self-contained demo on the mock backend |
+| `npm run build` | `tsc -b && vite build` | Same, with `VITE_API_MODE` taken from the environment. Fails if it isn't set, so a deploy can't silently ship the mock |
 | `npm run typecheck` | `tsc -b` | Type-check only |
 | `npm run lint` | `oxlint` | Lint |
 | `npm test` | `vitest run` | Run every test once |
@@ -85,9 +87,10 @@ You have three ways to set them:
 2. **A different backend URL:** create `.env.http.local` with just one line, `VITE_API_BASE_URL=http://your-host:8000/api/v1`, and run `npm run dev:http`. The file is git-ignored (`*.local`) and loaded **only** in http mode, so `npm run dev` and the tests are unaffected. Don't copy `.env.example` into it: that file sets `VITE_API_MODE=mock`, which would override `.env.http` and switch you back to mock mode. Restart the dev server after changing any env file.
 3. **For a build**, set the variables on the command line:
    ```bash
-   VITE_API_MODE=http VITE_API_BASE_URL=https://api.example.com/api/v1 npm run build
+   VITE_API_BASE_URL=https://api.example.com/api/v1 npm run build:http
    ```
-   Without them, the build is a self-contained mock-mode demo.
+   For a self-contained demo on the mock backend, run `npm run build:demo`. A plain `npm run build` without
+   `VITE_API_MODE` stops with an error rather than guessing.
 
 > **Don't put `VITE_API_MODE=http` in `.env.local`.** Vite loads `.env.local` in **every** mode, including the `test` mode that `npm test` and `npm run check` use. The tests would then run in http mode, and the ones that need mock-only UI (the demo login, sandbox linking, Demo controls) would fail. If you already have one, remove that line before running tests.
 

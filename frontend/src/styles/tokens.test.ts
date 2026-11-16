@@ -8,9 +8,11 @@ import { describe, expect, it } from 'vitest'
  * tsconfig has no Node types, so the stylesheet is read through a dynamically named import.
  */
 const fs = (await import(/* @vite-ignore */ ['node', 'fs'].join(':'))) as { readFileSync(path: string, encoding: 'utf8'): string }
+const nodeUrl = (await import(/* @vite-ignore */ ['node', 'url'].join(':'))) as { fileURLToPath(url: string): string }
 // A variable base keeps Vite from rewriting `new URL('…', import.meta.url)` into a served asset path.
 const here = import.meta.url
-const css = fs.readFileSync(decodeURIComponent(new URL('./index.css', here).pathname), 'utf8')
+// fileURLToPath, not URL.pathname: on Windows the pathname is '/C:/…', which Node reads as 'C:\\C:\\…'.
+const css = fs.readFileSync(nodeUrl.fileURLToPath(new URL('./index.css', here).href), 'utf8')
 
 function block(selector: RegExp): Record<string, string> {
   const start = css.search(selector)

@@ -1,9 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
 import { resetMockDb } from '@/api/mock/db'
 import { resetFaults } from '@/api/mock/faults'
 import { server } from '@/api/mock/node'
+
+// findBy*/waitFor give up after 1 s by default. Under a full parallel run on a slower machine a page can take longer
+// to settle, which showed up as random failures, so allow 5 s (a passing test still finishes as soon as it can).
+configure({ asyncUtilTimeout: 5_000 })
 
 // jsdom gaps that UI libraries rely on.
 if (!window.matchMedia) {
