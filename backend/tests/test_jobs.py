@@ -44,3 +44,35 @@ def test_one_users_failure_does_not_stop_the_batch(client, app, plaid, db_sessio
     assert result == {"refreshed": 0, "failed": 2}  # both attempted, neither crashed the run
     assert {a.status for a in db_session.scalars(select(Account))} == {"stale"}  # last-known-good data is kept and marked
     assert db_session.scalar(select(Preference.refresh_cadence).limit(1)) == "daily"
+
+
+def test_cleanup_deletes_only_expired_sessions(client, app, db_session, capsys):
+    from datetime import timedelta
+
+    from app import jobs
+    from app.config import get_settings
+    from app.db import utcnow
+    from app.models import Session
+
+    register(client, email="live@example.com")
+    for email in ("idle@example.com", "old@example.com"):
+        register(new_client(app), email=email, name="Other")
+    sessions = list(db_session.scalars(select(Session).order_by(Session.created_at)))
+    assert len(sessions) == 3
+    now = utcnow()
+    sessions[1].last_seen_at = now - timedelta(hours=get_settings().session_idle_hours + 1)  # idle too long
+    sessions[2].expires_at = now - timedelta(minutes=1)  # past its total lifetime
+    db_session.commit()
+
+    assert jobs.main(["app.jobs", "cleanup"]) == 0
+    assert '"expiredSessionsDeleted": 2' in capsys.readouterr().out
+    db_session.expire_all()
+    assert [s.id for s in db_session.scalars(select(Session))] == [sessions[0].id]
+    assert client.get(f"{API}/auth/me").status_code == 200  # the live session still works
+
+
+def test_jobs_reject_an_unknown_command(capsys):
+    from app import jobs
+
+    assert jobs.main(["app.jobs", "nonsense"]) == 2
+    assert "usage" in capsys.readouterr().err

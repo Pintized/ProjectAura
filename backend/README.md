@@ -99,12 +99,14 @@ It prints the sign-in to use on the frontend in http mode; it's the same login a
 (Jordan Rivera). The data goes through the normal import code, so balances, budgets, the plan and Ask AI behave as
 they would with a linked bank. Refresh leaves the demo banks alone. It refuses to run when `APP_ENV=production`.
 
-## Scheduled refresh
+## Scheduled jobs
 
-Users with `refreshCadence: "daily"` are refreshed by a job; run it from a scheduler (Task Scheduler or cron) once a day:
+Run the daily jobs from a scheduler (Task Scheduler or cron) once a day:
 
 ```powershell
-python -m app.jobs refresh
+python -m app.jobs daily      # both of the jobs below
+python -m app.jobs refresh    # refresh users whose refreshCadence is "daily"
+python -m app.jobs cleanup    # delete expired sign-in sessions
 ```
 
 ## Tests and checks
@@ -158,6 +160,14 @@ lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs
 - **Dates:** "today", months and ranges use the current UTC date everywhere.
 - **Sessions:** the cookie holds a random token; only its SHA-256 is stored. Sign-in always issues a new session. Sessions end after 24 hours idle or 14 days total.
 - **Throttling:** too many wrong passwords per (IP, email) or per IP, or too many registrations per IP, return `429 too_many_attempts` with `Retry-After`. Unknown and known emails count the same way, so this reveals nothing about which accounts exist. The counters are in memory, which is fine for one server process; behind several, move them to Redis or the reverse proxy.
+- **Behind a reverse proxy or a hosting platform:** the per-IP limits use the address uvicorn reports. Behind a proxy that is the proxy's own address, so every user would share one sign-in and registration budget, and one person could lock everyone out. Start uvicorn so it reads the real client address from the proxy, and trust only that proxy:
+
+  ```powershell
+  uvicorn app.main:app --proxy-headers --forwarded-allow-ips="<the proxy's IP>"
+  ```
+
+  Never use `--forwarded-allow-ips="*"` on a server that clients can reach directly: anyone could then send their own `X-Forwarded-For` and pick a new address for every attempt.
+- **Registration reveals whether an email is registered** (`409 email_taken`), while sign-in is careful not to. This is a deliberate trade-off for a clear sign-up form; it is limited by the 20-per-hour registration throttle. Closing it fully needs email verification (send a link instead of saying "already registered").
 - **Two-step sign-in (contract §3.1 extension):**
   - `POST /auth/mfa/enroll` returns a secret and an `otpauth://` URL.
   - `POST /auth/mfa/verify` `{ code, password }` turns it on and signs out other browsers, including a sign-in still in progress.
