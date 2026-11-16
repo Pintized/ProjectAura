@@ -113,7 +113,7 @@ Problems found by the checkpoints and fixed:
 - No password reset, no MFA screen in the frontend, and no recovery for a lost authenticator. Sign-in throttling, lockout and MFA were added in Task 8.
 - No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.
 - The sums-and-differences allowance in chat makes the figure check weak for small dollar amounts. It is a safety net, not proof.
-- No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.
+- ~~No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.~~ Done in Task 10 (the counters are per process, like sign-in throttling).
 - A plan that needs its one retry can take two generator calls, so worst-case latency can exceed the 15 s p95 target.
 - Cool-down state for budget tips is per process.
 - Net-worth history holds investment value flat before the first recorded snapshot rather than inventing history.
@@ -174,3 +174,21 @@ Everything that talks to the model moved into a new package, [`LLM_API`](../../L
 Open, for the team: the figure check allows only context figures and sums or differences of two of them, within $1. So a correct what-if ("half of $248 is $124") is rejected, while about 30% of random whole-dollar amounts up to $1,000 pass by chance. The retry note now steers what-ifs to words, which turned one such question into a correct answer in 1 of 2 live runs; the other still got 503. Changing the rule itself is a product decision (FR-LLM-002).
 
 Checks: 232 backend tests, 60 LLM_API tests, `contract/check.mts` 38 of 38, and a live end-to-end run of Ask AI, a tip and a plan on the live model.
+
+## Task 10: Bug fixes (2026-11-16, Alex)
+
+Branch `bug-fixes`, from `APIUpdate`. Each change was checked against the full backend, LLM_API and frontend suites before it was committed.
+
+- [x] **The Anthropic key is no longer in the repository.** `LLM_API/APIKey.txt` is deleted and git-ignored. The key goes in `ANTHROPIC_API_KEY` (`backend/.env`), which now wins over any local key file. **The old key is still in the git history: revoke it in the Anthropic console and issue a new one.**
+- [x] **Per-user usage limits:** Ask AI (30/hour, counted only when the model is called), new plans (5/hour) and manual refreshes (10/hour) answer `429 rate_limited` with `Retry-After` past the limit.
+- [x] **Refreshes of one bank no longer collide.** The follow-up after linking and a manual refresh could start from the same Plaid cursor and fail with a 500 on duplicate transactions. Refreshes now lock per connection and re-read the cursor; a cross-process clash is retried once, then `409 refresh_in_progress`. The follow-up's delay no longer holds a worker thread.
+- [x] **Budget tips in parallel:** the first missing tip is generated alone (a down model still costs one call), the rest side by side.
+- [x] **Ask AI retries keep the cached system prompt:** the retry note now goes in the last user turn.
+- [x] **Wider figure check:** "1,200 dollars", "500 USD", "US$80", "$1.2k" and "$3 million" are now checked too; scaled figures match within their precision.
+- [x] **`python -m app.jobs cleanup`** (or `daily`) deletes expired sessions.
+- [x] **Docs:** reverse-proxy setup for the per-IP limits; registration revealing taken emails is a known trade-off.
+- [x] **Frontend:** `vite build` requires `VITE_API_MODE` (new `build:http` and `build:demo`), so a deploy can't silently ship the mock. The Windows path bug in `tokens.test.ts` and the random timeouts are fixed: 374 of 375 pass (1 skipped live test), twice in a row, where 10-14 failed before.
+- [x] **Backend:** `test_demo_seed.py` seeded at a fixed date while the API reads the real clock, so it began failing after a few weeks; it now seeds relative to today.
+- [ ] **CI:** a workflow that runs the backend, LLM_API and frontend checks and an http build on every push and pull request is ready on the local `ci-workflow` branch. Pushing it needs a GitHub login with the `workflow` scope.
+
+Still open: password reset, recovery for a lost authenticator, the MFA screen in the frontend, Alembic migrations, and merging the feature branches into `main`.
