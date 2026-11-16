@@ -7,6 +7,7 @@ the budget is returned with `recommendation: null`. A model problem never fails 
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 from llm_api import LLMGateway, LLMUnavailable
@@ -27,6 +28,7 @@ CATEGORY_LABEL = {
 }  # fmt: skip
 
 _COOLDOWN_SECONDS = 60
+_MAX_PARALLEL_TIPS = 4  # model calls in flight at once for one budgets request
 
 
 def days_left_phrase(days_left: int) -> str:
@@ -44,30 +46,57 @@ class TipSession:
         self._failed = time.monotonic() < getattr(llm, "_tips_down_until", 0)
 
     def tip_for(self, budget: Budget, month: str, figures: BudgetFigures) -> AiText | None:
-        if figures.level == "ok":
-            return None
-        cached = self.db.get(BudgetTip, (budget.id, month))
-        if cached and (cached.spent_cents, cached.limit_cents, cached.level) == (figures.spent_cents, budget.limit_cents, figures.level):
-            return AiText(text=cached.text, generated_at=cached.generated_at, disclaimer=AI_DISCLAIMER)
-        if self._failed:
-            return None
+        return self.tips_for([(budget, month, figures)])[0]
+
+    def tips_for(self, entries: list[tuple[Budget, str, BudgetFigures]]) -> list[AiText | None]:
+        """The tip for each budget, in order. Cached tips are reused. Missing ones are generated with the first one
+        alone (if the model is down, that is the only call this request makes) and the rest in parallel, so a page with
+        several budgets near their limits waits for about two model calls rather than one per budget."""
+        results: list[AiText | None] = [None] * len(entries)
+        missing: list[tuple[int, Budget, str, BudgetFigures, BudgetTip | None]] = []
+        for i, (budget, month, figures) in enumerate(entries):
+            if figures.level == "ok":
+                continue
+            cached = self.db.get(BudgetTip, (budget.id, month))
+            if cached and (cached.spent_cents, cached.limit_cents, cached.level) == (figures.spent_cents, budget.limit_cents, figures.level):
+                results[i] = AiText(text=cached.text, generated_at=cached.generated_at, disclaimer=AI_DISCLAIMER)
+            else:
+                missing.append((i, budget, month, figures, cached))
+        if not missing or self._failed:
+            return results
+
+        texts: dict[int, str | None] = {}
+        first, rest = missing[0], missing[1:]
         try:
-            text = self._generate(budget, month, figures)
+            texts[first[0]] = self._generate(first[1], first[2], first[3])
         except LLMUnavailable:
             self._trip()
-            return None
-        if text is None:
-            return None
+            return results
+        if rest:
+            with ThreadPoolExecutor(max_workers=min(_MAX_PARALLEL_TIPS, len(rest))) as pool:
+                futures = {i: pool.submit(self._generate, budget, month, figures) for i, budget, month, figures, _ in rest}
+            for i, future in futures.items():
+                try:
+                    texts[i] = future.result()
+                except LLMUnavailable:
+                    self._trip()
+                    texts[i] = None
+
         now = utcnow()
-        if cached:
-            cached.spent_cents, cached.limit_cents, cached.level, cached.text, cached.generated_at = (
-                figures.spent_cents, budget.limit_cents, figures.level, text, now,
-            )  # fmt: skip
-        else:
-            self.db.add(BudgetTip(budget_id=budget.id, month=month, spent_cents=figures.spent_cents, limit_cents=budget.limit_cents,
-                                  level=figures.level, text=text, generated_at=now))  # fmt: skip
+        for i, budget, month, figures, cached in missing:
+            text = texts.get(i)
+            if text is None:
+                continue
+            if cached:
+                cached.spent_cents, cached.limit_cents, cached.level, cached.text, cached.generated_at = (
+                    figures.spent_cents, budget.limit_cents, figures.level, text, now,
+                )  # fmt: skip
+            else:
+                self.db.add(BudgetTip(budget_id=budget.id, month=month, spent_cents=figures.spent_cents, limit_cents=budget.limit_cents,
+                                      level=figures.level, text=text, generated_at=now))  # fmt: skip
+            results[i] = AiText(text=text, generated_at=now, disclaimer=AI_DISCLAIMER)
         self.db.commit()
-        return AiText(text=text, generated_at=now, disclaimer=AI_DISCLAIMER)
+        return results
 
     def _trip(self) -> None:
         self._failed = True

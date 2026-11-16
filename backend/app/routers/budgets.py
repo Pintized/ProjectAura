@@ -26,6 +26,10 @@ def _already_exists() -> ApiError:
 
 def _status(db: DbSession, tips: TipSession, budget: Budget, month: str) -> dict:
     figures = finance.budget_figures(db, budget, month)
+    return _status_with(budget, month, figures, tips.tip_for(budget, month, figures))
+
+
+def _status_with(budget: Budget, month: str, figures: finance.BudgetFigures, recommendation) -> dict:
     return {
         "id": budget.id,
         "category": budget.category,
@@ -34,7 +38,7 @@ def _status(db: DbSession, tips: TipSession, budget: Budget, month: str) -> dict
         "spent_cents": figures.spent_cents,
         "ratio": figures.ratio,
         "level": figures.level,
-        "recommendation": tips.tip_for(budget, month, figures),  # null when ok, or when the model is unavailable
+        "recommendation": recommendation,  # null when ok, or when the model is unavailable
         "created_at": budget.created_at,
     }
 
@@ -59,7 +63,9 @@ def list_budgets(
         raise ApiError(422, "validation_error", "Month must be YYYY-MM.", {"month": ["Expected YYYY-MM"]})
     tips = TipSession(db, llm, day)
     budgets = db.scalars(select(Budget).where(Budget.user_id == user.id).order_by(Budget.created_at, Budget.id)).all()
-    return {"month": chosen, "items": [_status(db, tips, b, chosen) for b in budgets]}
+    entries = [(b, chosen, finance.budget_figures(db, b, chosen)) for b in budgets]
+    recommendations = tips.tips_for(entries)  # the model calls for missing tips run side by side, not one after another
+    return {"month": chosen, "items": [_status_with(b, m, f, r) for (b, m, f), r in zip(entries, recommendations)]}
 
 
 @router.post("/budgets", status_code=201, response_model=BudgetStatusOut)

@@ -259,3 +259,38 @@ def test_tip_wording_matches_the_budget_card_for_days_left(client, user, db_sess
     uid = client.get(f"{API}/auth/me").json()["id"]
     client.get(f"{API}/budgets", params={"month": f"{past.year}-{past.month:02d}"})  # a past month: nothing near its limit, so no call
     assert llm.calls == []
+
+
+def test_missing_tips_are_generated_side_by_side(client, user, db_session, llm, monkeypatch):
+    """A page with several budgets near their limits must not wait for one model call per budget, one after another."""
+    import threading
+    import time
+
+    uid = client.get(f"{API}/auth/me").json()["id"]
+    acct = make_account(db_session, uid, "checking", 0)
+    for category in ("dining", "groceries", "shopping", "travel"):
+        client.post(f"{API}/budgets", json={"category": category, "limitCents": 1000})
+        add_txn(db_session, uid, acct.id, 0, -990, category)  # 99%, added after creation so no tip exists yet
+    llm.calls.clear()
+
+    real_complete, in_flight, peak, guard = llm.complete, [0], [0], threading.Lock()
+
+    def slow_complete(**kwargs):
+        with guard:
+            in_flight[0] += 1
+            peak[0] = max(peak[0], in_flight[0])
+        time.sleep(0.2)
+        try:
+            return real_complete(**kwargs)
+        finally:
+            with guard:
+                in_flight[0] -= 1
+
+    monkeypatch.setattr(llm, "complete", slow_complete)
+    items = client.get(f"{API}/budgets").json()["items"]
+    assert all(b["recommendation"] is not None for b in items)
+    assert len(llm.calls) == 4
+    assert peak[0] == 3  # one call first, then the other three at once
+    llm.calls.clear()
+    assert [b["recommendation"] for b in client.get(f"{API}/budgets").json()["items"]] == [b["recommendation"] for b in items]
+    assert llm.calls == []  # all four were saved
