@@ -102,7 +102,8 @@ def test_reply_figures_must_come_from_the_data(linked, llm, db_session):
     llm.reply_override = lambda p: "You have exactly $7,777,777 in savings."
     r = ask(linked)
     assert r.status_code == 503 and len(llm.calls) == 2  # one retry with a correction, then give up
-    assert "not in the context" in llm.calls[1]["system"]
+    assert "not in the context" in llm.calls[1]["user"]  # the note rides on the question
+    assert llm.calls[1]["system"] == llm.calls[0]["system"]  # so the cached system prompt is reused
     assert rows(db_session) == 0
     attempts = {"n": 0}
 

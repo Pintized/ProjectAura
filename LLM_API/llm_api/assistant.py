@@ -40,12 +40,23 @@ STYLE = (
 
 _RETRY_NOTE = {
     "figures": (
-        "\nYour previous answer stated dollar figures that are not in the context. Answer again using only figures from the "
+        "Your previous answer stated dollar figures that are not in the context. Answer again using only figures from the "
         "context. For a what-if, don't work out new amounts such as halves or yearly totals: state the context figure and "
         "describe the change in words, for example 'about half of your $248 a month'."
     ),
-    "length": "\nYour previous answer was too long. Answer again in about 150 words.",
+    "length": "Your previous answer was too long. Answer again in about 150 words.",
 }
+# Marks the retry note as the app's, not the user's, inside the final user turn.
+_NOTE_PREFIX = "\n\n[Note from Aura Economics, not from the user] "
+
+
+def _with_note(messages: list[dict], note: str) -> list[dict]:
+    """The conversation with the retry note added to its final user turn. The system prompt stays byte-for-byte the
+    same, so the retry still reads the cached system prompt instead of paying for it again."""
+    if not note:
+        return messages
+    last = messages[-1]
+    return [*messages[:-1], {**last, "content": last["content"] + _NOTE_PREFIX + note}]
 
 
 def allowed_figures(context: dict, question: str) -> set[int]:
@@ -86,7 +97,7 @@ def generate_reply(llm: LLMGateway, *, context: dict, history: Iterable[tuple[st
     note = ""
     for _attempt in range(2):
         try:
-            reply = llm.complete(system=system + note, messages=messages, max_tokens=REPLY_MAX_TOKENS).strip()
+            reply = llm.complete(system=system, messages=_with_note(messages, note), max_tokens=REPLY_MAX_TOKENS).strip()
         except LLMRefused:
             return REFUSAL_REPLY  # a refusal is an answer, not an outage
         except LLMCutOff:

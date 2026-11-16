@@ -52,19 +52,21 @@ def test_a_grounded_reply_is_returned():
 def test_an_invented_figure_gets_one_retry_with_a_note():
     llm = ScriptedLLM("You spent $9,999.", "You spent $1,251.")
     assert ask(llm) == "You spent $1,251."
-    assert "figures that are not in the context" in llm.calls[1]["system"] and llm.calls[1]["system"].startswith(llm.calls[0]["system"])
+    assert "figures that are not in the context" in last_turn(llm.calls[1])
+    assert llm.calls[1]["system"] == llm.calls[0]["system"]  # unchanged, so the cached system prompt is reused
+    assert "figures that are not in the context" not in last_turn(llm.calls[0])
 
 
 def test_a_too_long_reply_gets_one_retry_with_a_note():
     llm = ScriptedLLM("x" * (MAX_REPLY_CHARS + 1), "Short.")
     assert ask(llm) == "Short."
-    assert "too long" in llm.calls[1]["system"]
+    assert "too long" in last_turn(llm.calls[1])
 
 
 def test_a_cut_off_reply_gets_one_retry_asking_for_a_shorter_answer():
     llm = ScriptedLLM(LLMCutOff("reply cut off"), "Short.")
     assert ask(llm) == "Short."
-    assert "too long" in llm.calls[1]["system"]
+    assert "too long" in last_turn(llm.calls[1])
 
 
 def test_rejected_replies_are_logged(caplog):
@@ -78,7 +80,12 @@ def test_rejected_replies_are_logged(caplog):
 def test_the_figures_retry_note_explains_what_ifs():
     llm = ScriptedLLM("Halving it saves $124.", "That's about half of your $320.")
     assert ask(llm) == "That's about half of your $320."
-    assert "describe the change in words" in llm.calls[1]["system"]
+    assert "describe the change in words" in last_turn(llm.calls[1])
+
+
+def last_turn(call: dict) -> str:
+    assert call["messages"][-1]["role"] == "user"
+    return call["messages"][-1]["content"]
 
 
 def test_two_unusable_replies_mean_unavailable():
