@@ -222,6 +222,7 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 409 | `email_taken` | `POST /auth/register` | The email is already registered (compared case-insensitively). Includes `fieldErrors.email`. |
 | 409 | `already_linked` | `POST /link/exchange` | This user already linked this institution. |
 | 409 | `budget_exists` | `POST /budgets` | This user already has a budget for that category. Includes `fieldErrors.category`. |
+| 409 | `refresh_in_progress` | `POST /accounts/refresh` | Another server process was refreshing the same connection at that moment and the retry collided too. Rare; trying again shortly works. Backend only. |
 | 409 | `no_accounts` | `POST /insights/plan` | The user has no linked accounts, so there is no data to plan from. |
 | 422 | `validation_error` | Every endpoint with a request body, plus `GET /budgets` (bad `month`) | Input fails the schema. Includes `fieldErrors`. Mock message: "Please fix the highlighted fields." For `GET /budgets` it is "Month must be YYYY-MM.", with `fieldErrors.month`. |
 | 503 | `aggregator_unavailable` | `POST /link/exchange`, `POST /accounts/refresh` | Plaid or the bank can't be reached. On refresh, accounts are marked `stale` and keep their last-known-good data (see [refresh](#post-accountsrefresh)). Also when the server has no usable `TOKEN_ENCRYPTION_KEY` to store bank tokens: then `POST /link/token` refuses with "Bank linking isn’t set up on this server yet." before Plaid opens. |

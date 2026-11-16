@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from sqlalchemy import func, select
 
@@ -59,7 +61,7 @@ def test_a_failed_followup_changes_nothing_and_does_not_fail_linking(client, use
 
 
 def test_followup_for_a_connection_that_no_longer_exists_is_harmless(plaid, db_session):
-    followup_refresh("itm_missing", plaid, 0)  # must not raise
+    asyncio.run(followup_refresh("itm_missing", plaid, 0))  # must not raise
     assert plaid.sync_calls == []
 
 
@@ -68,3 +70,52 @@ def test_a_negative_delay_switches_the_followup_off(client, user, plaid, monkeyp
     get_settings.cache_clear()
     client.post(f"{API}/link/exchange", json=BODY)
     assert len(plaid.sync_calls) == 1  # just the link's own pull
+
+
+def test_two_refreshes_of_one_connection_run_one_after_the_other(client, plaid, tmp_path, monkeypatch):
+    """The follow-up after linking and a click on Refresh can overlap. Started from the same cursor, both would insert
+    the same transactions and one would fail on the unique constraint. The second must wait and continue from the
+    cursor the first one saved."""
+    import threading
+    import time
+
+    from app import db as app_db
+    from app.models import Base
+    from app.services.sync import _followup_refresh_now, refresh_user
+    from tests.conftest import register
+
+    engine = app_db.init_engine(f"sqlite:///{tmp_path / 'race.db'}")  # real connections, so the threads don't share one
+    Base.metadata.create_all(engine)
+    register(client)
+    plaid.staged = True  # linking stores cursor-1; the next pull brings the rest and moves it to cursor-2
+    assert client.post(f"{API}/link/exchange", json=BODY).status_code == 201
+    with app_db.session_factory()() as db:
+        item_id, user_id = db.execute(select(PlaidItem.id, PlaidItem.user_id)).one()
+
+    real_sync = plaid.sync_transactions
+
+    def slow_sync(token, cursor):  # keep the first refresh busy long enough for the second to start
+        delta = real_sync(token, cursor)
+        time.sleep(0.3)
+        return delta
+
+    monkeypatch.setattr(plaid, "sync_transactions", slow_sync)
+    plaid.sync_calls.clear()
+    errors: list[Exception] = []
+
+    def manual_refresh():
+        try:
+            with app_db.session_factory()() as db:
+                refresh_user(db, user_id, plaid)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_followup_refresh_now, args=(item_id, plaid)), threading.Thread(target=manual_refresh)]
+    for t in threads:
+        t.start()
+        time.sleep(0.05)
+    for t in threads:
+        t.join(10)
+    assert errors == []
+    assert [cursor for _, cursor in plaid.sync_calls] == ["cursor-1", "cursor-2"]  # the second continued from the first
+    engine.dispose()

@@ -182,6 +182,7 @@ lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs
 | 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
 | 405 | `method_not_allowed` | Wrong method for a known path. |
 | 429 | `too_many_attempts` | Sign-in or registration throttled, or two-step sign-in locked. Carries `Retry-After`. |
+| 409 | `refresh_in_progress` | Two server processes refreshed the same bank at once and the retry collided too. Within one process, refreshes of a bank simply wait for each other. |
 | 429 | `rate_limited` | A user reached their limit for Ask AI, new plans, or account refreshes. Carries `Retry-After`. |
 | 401 | `mfa_required`, `invalid_mfa_code` | Sign-in for a user with two-step sign-in on: no code, or a wrong or reused code. |
 | 400 / 409 | `invalid_mfa_code`, `mfa_not_enrolled` / `mfa_already_enabled` | `POST /auth/mfa/verify`, `/disable` and `/enroll`. |

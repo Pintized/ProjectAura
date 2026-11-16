@@ -5,15 +5,20 @@ Two phases keep failures harmless: `fetch_snapshot` only talks to Plaid and writ
 data untouched (NFR-REL-001).
 """
 
+import asyncio
 import logging
 import re
-import time
+import threading
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
+from starlette.concurrency import run_in_threadpool
 
 from app.db import session_factory, utcnow
 from app.errors import ApiError
@@ -23,6 +28,21 @@ from app.services.categorize import map_account_type, map_asset_class, map_categ
 from app.services.plaid_client import PlaidError, PlaidGateway, RawAccount, RawHolding, RawTransaction, TransactionDelta
 
 log = logging.getLogger("aura_economics.sync")
+
+# One refresh per connection at a time. Two refreshes that start from the same Plaid cursor (the follow-up after linking
+# and a click on Refresh, or two tabs) would both insert the same new transactions and fail on the unique constraint.
+_item_locks: dict[str, threading.Lock] = {}
+_item_locks_guard = threading.Lock()
+
+
+@contextmanager
+def item_lock(item_id: str) -> Iterator[None]:
+    """Serializes refreshes of one connection within this server process. Across processes (the scheduled job next
+    to the web server), the unique constraints still hold and `refresh_user` retries once on a conflict."""
+    with _item_locks_guard:
+        lock = _item_locks.setdefault(item_id, threading.Lock())
+    with lock:
+        yield
 
 
 def to_cents(amount: Decimal) -> int:
@@ -258,13 +278,19 @@ def refresh_item(db: DbSession, plaid: PlaidGateway, item: PlaidItem, now: datet
     return False
 
 
-def followup_refresh(item_id: str, plaid: PlaidGateway, delay_seconds: float) -> None:
+async def followup_refresh(item_id: str, plaid: PlaidGateway, delay_seconds: float) -> None:
     """Runs shortly after a bank is linked. Plaid delivers older history a little after the first import, so a
     second pull fills it in. Failures are only logged: the user already has their accounts, and the daily
-    refresh will catch up."""
-    time.sleep(delay_seconds)
+    refresh will catch up.
+
+    The wait is asynchronous, so it doesn't hold one of the server's worker threads; only the refresh itself runs on one."""
+    await asyncio.sleep(delay_seconds)
+    await run_in_threadpool(_followup_refresh_now, item_id, plaid)
+
+
+def _followup_refresh_now(item_id: str, plaid: PlaidGateway) -> None:
     try:
-        with session_factory()() as db:
+        with item_lock(item_id), session_factory()() as db:
             item = db.get(PlaidItem, item_id)
             if item is None:  # unlinked or deleted in the meantime
                 return
@@ -278,12 +304,27 @@ def followup_refresh(item_id: str, plaid: PlaidGateway, delay_seconds: float) ->
 
 
 def refresh_user(db: DbSession, user_id: str, plaid: PlaidGateway) -> tuple[datetime, list[Account]]:
-    """Refresh every linked item. Raises 503 after saving the stale marks if any item could not be reached."""
+    """Refresh every linked item. Raises 503 after saving the stale marks if any item could not be reached.
+
+    Each connection is locked while it refreshes, and its cursor is re-read under the lock, so a refresh that waited
+    for another one continues from where that one stopped instead of importing the same transactions again."""
     now = utcnow()
-    unreachable = False
-    for item in db.scalars(select(PlaidItem).where(PlaidItem.user_id == user_id)).all():
-        unreachable |= refresh_item(db, plaid, item, now)
-    db.commit()
+    for attempt in range(2):
+        items = db.scalars(select(PlaidItem).where(PlaidItem.user_id == user_id).order_by(PlaidItem.id)).all()
+        try:
+            with ExitStack() as locks:
+                for item in items:  # always in id order, so two refreshes can't wait on each other
+                    locks.enter_context(item_lock(item.id))
+                unreachable = False
+                for item in items:
+                    db.refresh(item)  # the cursor another refresh may have just moved
+                    unreachable |= refresh_item(db, plaid, item, now)
+                db.commit()
+            break
+        except IntegrityError:  # another process refreshed the same connection at the same moment
+            db.rollback()
+            if attempt:
+                raise ApiError(409, "refresh_in_progress", "Your accounts are already being updated. Try again in a moment.") from None
     if unreachable:
         raise ApiError(503, "aggregator_unavailable", "We couldn't reach your bank. Showing your last successful update.")
     return now, list(db.scalars(select(Account).where(Account.user_id == user_id).order_by(Account.institution_name, Account.name)))
