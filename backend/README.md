@@ -55,6 +55,9 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS` | `10`, `50`, `900` | Wrong passwords allowed per (IP, email) and per IP in the window before `429 too_many_attempts`. |
 | `REGISTER_MAX_PER_IP`, `REGISTER_WINDOW_SECONDS` | `20`, `3600` | Registrations allowed per IP in the window. |
+| `FRONTEND_BASE_URL`, `PASSWORD_RESET_MINUTES` | `http://localhost:5173`, `30` | Where password reset links point, and how long a link works. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | none, `587`, none, none, `Aura Economics <no-reply@localhost>`, `true` | Outgoing email for reset links. Without `SMTP_HOST`, a development server writes the email and its link to the server log; a production server logs only that it couldn't send. |
+| `FORGOT_MAX_PER_EMAIL`, `FORGOT_MAX_PER_IP`, `FORGOT_WINDOW_SECONDS` | `3`, `20`, `3600` | Reset emails allowed per address and reset requests per IP in the window. |
 | `ASSISTANT_MAX_PER_USER`, `PLAN_MAX_PER_USER`, `REFRESH_MAX_PER_USER`, `USAGE_WINDOW_SECONDS` | `30`, `5`, `10`, `3600` | Per-user limits on the endpoints that cost money (model or Plaid calls). Over a limit: `429 rate_limited` with `Retry-After`. |
 | `MFA_ISSUER_NAME`, `MFA_MAX_FAILURES`, `MFA_LOCKOUT_SECONDS` | `Aura Economics`, `5`, `900` | The name authenticator apps show; wrong two-step codes before a lockout, and its length. |
 | `LLM_MODEL`, `LLM_EFFORT`, `LLM_TIMEOUT_SECONDS` | LLM_API's default, `low`, `12` | The model behind the assistant ("Ask AI"), the plan and budget tips; how much it thinks before answering (`low` to `max`); and the per-call timeout. The code that calls it is in [`../LLM_API`](../LLM_API/README.md). A `.env` copied from the old example still sets `LLM_MODEL`: delete that line. |
@@ -172,7 +175,13 @@ lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs
   - `POST /auth/mfa/enroll` returns a secret and an `otpauth://` URL.
   - `POST /auth/mfa/verify` `{ code, password }` turns it on and signs out other browsers, including a sign-in still in progress.
   - `POST /auth/mfa/disable` `{ code, password }` turns it off.
+  - `GET /auth/mfa` returns `{ enabled, recoveryCodesLeft }`.
+  - Turning it on returns ten one-time backup codes (`{ recoveryCodes }`), shown once; only their hashes are stored. A backup code works anywhere a 6-digit code does (sign-in, turning it off), so a lost phone doesn't lock the owner out. `POST /auth/mfa/recovery-codes` `{ code, password }` replaces them.
   - Sign-in then needs `mfaCode`. Codes are single-use, even when requests race, and five wrong codes lock it for 15 minutes, even when the codes are sent in parallel.
+- **Password reset (Scope FR18):**
+  - `POST /auth/password/forgot` `{ email }` always answers `204`, and the email goes out after the response, so neither the answer nor its timing says whether the account exists. Limited to 3 per address and 20 per IP an hour.
+  - The email links to `FRONTEND_BASE_URL/reset-password?token=…`. Only a hash of the token is stored, only the newest link works, and it expires after `PASSWORD_RESET_MINUTES`.
+  - `POST /auth/password/reset` `{ token, password }` sets the new password (same rules as registration), uses the link up, and signs out every browser. Two-step sign-in, if on, is still needed afterwards. A bad or expired link is `400 invalid_reset_token`.
   - The secret is encrypted with `TOKEN_ENCRYPTION_KEY`.
   - The frontend has no MFA screen yet, and there is no recovery for a lost authenticator.
 - **Request bodies:** JSON only (415), at most 64 KB (413), camelCase keys only, and unknown keys are refused (422). Emails are stored as ASCII (punycode), lowercased.

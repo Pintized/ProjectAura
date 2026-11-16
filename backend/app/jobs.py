@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.config import Settings, get_settings
 from app.db import session_factory, utcnow
-from app.models import Session
+from app.models import PasswordResetToken, Session
 from app.services.plaid_client import get_plaid
 from app.services.sync import refresh_all_due
 
@@ -32,6 +32,7 @@ def delete_expired_sessions(db: DbSession, settings: Settings) -> int:
             or_(Session.expires_at <= now, Session.last_seen_at <= now - timedelta(hours=settings.session_idle_hours))
         )
     )
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at <= now))  # expired reset links
     db.commit()
     return result.rowcount or 0
 

@@ -16,7 +16,7 @@ CREDS = {"email": "jordan@example.com", "password": PASSWORD}
 
 def enable_mfa(client) -> str:
     secret = client.post(f"{API}/auth/mfa/enroll").json()["secret"]
-    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 204
+    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 200
     return secret
 
 
@@ -36,7 +36,7 @@ def test_enroll_verify_then_sign_in_needs_a_fresh_code(client, user):
     assert enroll.json()["otpauthUrl"].startswith("otpauth://totp/") and "issuer=Aura%20Economics" in enroll.json()["otpauthUrl"]
     bad = client.post(f"{API}/auth/mfa/verify", json={"code": "000000", "password": PASSWORD})
     assert bad.status_code == 400 and error_code(bad) == "invalid_mfa_code" and "code" in bad.json()["error"]["fieldErrors"]
-    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 204
+    assert client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD}).status_code == 200
 
     client.cookies.clear()
     missing = client.post(f"{API}/auth/login", json=CREDS)
@@ -249,3 +249,68 @@ def test_a_malformed_encryption_key_makes_mfa_unavailable_not_broken(client, use
         assert r.status_code == 503 and error_code(r) == "mfa_unavailable", bad
     get_settings.cache_clear()
 
+
+
+# ---------------------------------------------------------------- backup codes
+
+
+def enable_mfa_with_codes(client) -> tuple[str, list[str]]:
+    secret = client.post(f"{API}/auth/mfa/enroll").json()["secret"]
+    r = client.post(f"{API}/auth/mfa/verify", json={"code": pyotp.TOTP(secret).now(), "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return secret, r.json()["recoveryCodes"]
+
+
+def test_turning_mfa_on_returns_ten_single_use_backup_codes(client, user, db_session):
+    from app.models import MfaRecoveryCode
+
+    assert client.get(f"{API}/auth/mfa").json() == {"enabled": False, "recoveryCodesLeft": 0}
+    _, codes = enable_mfa_with_codes(client)
+    assert len(codes) == len(set(codes)) == 10 and all(len(c) == 11 and c[5] == "-" for c in codes)
+    assert client.get(f"{API}/auth/mfa").json() == {"enabled": True, "recoveryCodesLeft": 10}
+    stored = [row.code_hash for row in db_session.scalars(select(MfaRecoveryCode))]
+    assert len(stored) == 10 and not any(c.replace("-", "") in h for c in codes for h in stored)  # hashes only
+
+    client.cookies.clear()
+    typed = f"  {codes[0].upper().replace('-', ' ')} "  # spaces and capitals are forgiven
+    assert client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": typed}).status_code == 200
+    assert client.get(f"{API}/auth/mfa").json()["recoveryCodesLeft"] == 9
+    client.cookies.clear()
+    again = client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": codes[0]})
+    assert again.status_code == 401 and error_code(again) == "invalid_mfa_code"  # each code works once
+
+
+def test_wrong_backup_codes_count_toward_the_lockout(client, user):
+    _, codes = enable_mfa_with_codes(client)
+    client.cookies.clear()
+    for _ in range(get_settings().mfa_max_failures):
+        assert error_code(client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": "aaaaa-bbbbb"})) == "invalid_mfa_code"
+    locked = client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": codes[1]})
+    assert locked.status_code == 429  # even a real code waits out the lockout
+
+
+def test_a_backup_code_can_turn_mfa_off_and_the_codes_go_with_it(client, user, db_session):
+    from app.models import MfaRecoveryCode
+
+    _, codes = enable_mfa_with_codes(client)
+    assert client.post(f"{API}/auth/mfa/disable", json={"code": codes[2], "password": PASSWORD}).status_code == 204
+    db_session.expire_all()
+    assert db_session.scalars(select(MfaRecoveryCode)).all() == []
+    assert client.get(f"{API}/auth/mfa").json() == {"enabled": False, "recoveryCodesLeft": 0}
+
+
+def test_new_backup_codes_replace_the_old_ones(client, user):
+    secret, old = enable_mfa_with_codes(client)
+    wrong = client.post(f"{API}/auth/mfa/recovery-codes", json={"code": next_code(secret), "password": "wrong-password-1"})
+    assert wrong.status_code == 401
+    r = client.post(f"{API}/auth/mfa/recovery-codes", json={"code": next_code(secret), "password": PASSWORD})
+    new = r.json()["recoveryCodes"]
+    assert r.status_code == 200 and len(new) == 10 and not set(new) & set(old)
+    client.cookies.clear()
+    assert error_code(client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": old[3]})) == "invalid_mfa_code"
+    assert client.post(f"{API}/auth/login", json={**CREDS, "mfaCode": new[0]}).status_code == 200
+
+
+def test_new_backup_codes_need_mfa_on(client, user):
+    r = client.post(f"{API}/auth/mfa/recovery-codes", json={"code": "123456", "password": PASSWORD})
+    assert r.status_code == 400 and error_code(r) == "mfa_not_enrolled"

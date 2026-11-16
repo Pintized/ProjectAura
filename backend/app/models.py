@@ -43,6 +43,29 @@ class User(Base):
     preferences: Mapped["Preference"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
 
 
+class MfaRecoveryCode(Base):
+    """One-time backup codes for two-step sign-in, for when the authenticator app is lost. Only a hash is stored."""
+
+    __tablename__ = "mfa_recovery_codes"
+    __table_args__ = (UniqueConstraint("user_id", "code_hash"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rc"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the normalized code
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class PasswordResetToken(Base):
+    """A password reset link. Only a hash of the token is stored, so a leaked database can't be used to reset passwords."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of the token in the link
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class Session(Base):
     __tablename__ = "sessions"
 

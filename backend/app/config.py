@@ -49,6 +49,20 @@ class Settings(BaseSettings):
     mfa_max_failures: int = 5  # wrong codes at sign-in before a lockout
     mfa_lockout_seconds: int = 15 * 60
 
+    # Password reset by emailed link.
+    frontend_base_url: str = "http://localhost:5173"  # where the link in the email points
+    password_reset_minutes: int = 30  # how long a link works
+    forgot_max_per_email: int = 3  # reset emails per address per window
+    forgot_max_per_ip: int = 20  # reset requests per IP per window
+    forgot_window_seconds: int = 60 * 60
+    # Outgoing email. With no SMTP_HOST, development servers write the email (and its link) to the server log instead.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str = "Aura Economics <no-reply@localhost>"
+    smtp_starttls: bool = True
+
     # Language model (LLM_API/README.md). The key comes from ANTHROPIC_API_KEY (or LLM_API_KEY_FILE); never commit it.
     anthropic_api_key: str | None = None
     llm_api_key_file: str | None = None  # read the key from this file instead (and only from it)
@@ -79,7 +93,10 @@ class Settings(BaseSettings):
             raise ValueError(f"LLM_EFFORT must be one of: {', '.join(EFFORT_LEVELS)}")
         return value
 
-    @field_validator("token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", "llm_api_key_file", mode="after")
+    @field_validator(
+        "token_encryption_key", "plaid_client_id", "plaid_secret", "anthropic_api_key", "llm_api_key_file",
+        "smtp_host", "smtp_username", "smtp_password", mode="after",
+    )  # fmt: skip
     @classmethod
     def _blank_is_none(cls, value):
         return value or None

@@ -97,6 +97,23 @@ def _display_name(value: str) -> str:
 # ---------------------------------------------------------------- auth & profile
 
 
+def password_policy(value: str) -> str:
+    """The frontend's PasswordSchema, with the same messages, since they are shown next to the field."""
+    if len(value) < 10:
+        raise ValueError("Use at least 10 characters")
+    if len(value) > 128:
+        raise ValueError("Use at most 128 characters")
+    if not re.search(r"[A-Za-z]", value):
+        raise ValueError("Include at least one letter")
+    if not re.search(r"[0-9]", value):  # ASCII digits, as the frontend's /\d/ means
+        raise ValueError("Include at least one number")
+    if re.search(r"[\x00-\x1f\x7f]", value):
+        raise ValueError("Password can't contain control characters")
+    if not is_encodable(value):
+        raise ValueError("Use letters, numbers, spaces and symbols only")
+    return value
+
+
 class RegisterInput(CamelInput):
     display_name: str
     email: str
@@ -115,20 +132,7 @@ class RegisterInput(CamelInput):
     @field_validator("password")
     @classmethod
     def _password_policy(cls, value: str) -> str:
-        """The frontend's PasswordSchema, with the same messages, since they are shown next to the field."""
-        if len(value) < 10:
-            raise ValueError("Use at least 10 characters")
-        if len(value) > 128:
-            raise ValueError("Use at most 128 characters")
-        if not re.search(r"[A-Za-z]", value):
-            raise ValueError("Include at least one letter")
-        if not re.search(r"[0-9]", value):  # ASCII digits, as the frontend's /\d/ means
-            raise ValueError("Include at least one number")
-        if re.search(r"[\x00-\x1f\x7f]", value):
-            raise ValueError("Password can't contain control characters")
-        if not is_encodable(value):
-            raise ValueError("Use letters, numbers, spaces and symbols only")
-        return value
+        return password_policy(value)
 
 
 class LoginInput(CamelInput):
@@ -165,8 +169,41 @@ class MfaVerifyInput(CamelInput):
 
 
 class MfaDisableInput(CamelInput):
-    code: Annotated[str, Field(min_length=1, max_length=16)]
+    code: Annotated[str, Field(min_length=1, max_length=16)]  # a current code or a backup code
     password: str
+
+
+class MfaRecoveryCodesInput(CamelInput):
+    code: Annotated[str, Field(min_length=1, max_length=16)]  # a current code or a backup code
+    password: str
+
+
+class MfaStatusOut(CamelModel):
+    enabled: bool
+    recovery_codes_left: int
+
+
+class MfaRecoveryCodesOut(CamelModel):
+    recovery_codes: list[str]  # shown once; only hashes are kept
+
+
+class ForgotPasswordInput(CamelInput):
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class ResetPasswordInput(CamelInput):
+    token: Annotated[str, Field(min_length=1, max_length=128)]
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _password_policy(cls, value: str) -> str:
+        return password_policy(value)
 
 
 MAX_MONTHLY_INCOME_CENTS = 100_000_000  # $1,000,000 a month; the frontend's cap (features/profile/profileOptions.ts)
