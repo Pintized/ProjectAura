@@ -31,14 +31,14 @@ npm install
 npm run dev     # http://localhost:5173. Use the "Use the demo account" button on the login page.
 ```
 
-**Frontend + real backend** (real accounts; bank linking needs Plaid sandbox keys, and the AI features need an Anthropic key in `LLM_API/APIKey.txt`):
+**Frontend + real backend** (real accounts; bank linking needs Plaid sandbox keys, and the AI features need an Anthropic key in `ANTHROPIC_API_KEY`):
 
 ```bash
 # terminal 1 (Python 3.13)
 cd backend
 python3.13 -m venv .venv && source .venv/bin/activate     # Windows: py -3.13 -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt    # also installs ../LLM_API, so run it from backend/
-cp .env.example .env               # then fill in TOKEN_ENCRYPTION_KEY, and PLAID_* if you have them
+cp .env.example .env               # then fill in TOKEN_ENCRYPTION_KEY, ANTHROPIC_API_KEY, and PLAID_* if you have them
 uvicorn app.main:app --reload      # http://localhost:8000
 
 # terminal 2
@@ -46,7 +46,7 @@ cd frontend
 npm run dev:http                   # http://localhost:5173, talks to the backend
 ```
 
-Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent. **Plaid keys stay in `backend/.env`**, which git ignores; never commit them. The team's Anthropic key is committed in `LLM_API/APIKey.txt` (the repository is private to the team).
+Use `localhost` (not `127.0.0.1`) for both, or the session cookie won't be sent. **Plaid and Anthropic keys stay in `backend/.env`**, which git ignores; never commit them, even though the repository is private. A key that was ever committed must be revoked and replaced.
 
 ## Requirement documents
 

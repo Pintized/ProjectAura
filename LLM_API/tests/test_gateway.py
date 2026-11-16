@@ -142,7 +142,7 @@ def test_build_gateway(tmp_path, caplog):
     empty = tmp_path / "empty.txt"
     empty.write_text("")
     assert isinstance(build_gateway(key_file=str(empty)), DisabledLLM)
-    assert build_gateway(key_file=str(empty), fallback_key="sk-ant-env")._client.api_key == "sk-ant-env"
+    assert build_gateway(key_file=str(empty), env_key="sk-ant-env")._client.api_key == "sk-ant-env"
     assert "not the default" in caplog.text  # model "m" is not the default
 
 

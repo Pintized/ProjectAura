@@ -104,5 +104,5 @@ def get_llm() -> LLMGateway:
     if _llm is None:
         s = get_settings()
         _llm = build_gateway(model=s.llm_model, effort=s.llm_effort, timeout_seconds=s.llm_timeout_seconds,
-                             key_file=s.llm_api_key_file, fallback_key=s.anthropic_api_key)  # fmt: skip
+                             key_file=s.llm_api_key_file, env_key=s.anthropic_api_key)  # fmt: skip
     return _llm

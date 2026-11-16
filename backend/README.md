@@ -57,7 +57,7 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `REGISTER_MAX_PER_IP`, `REGISTER_WINDOW_SECONDS` | `20`, `3600` | Registrations allowed per IP in the window. |
 | `MFA_ISSUER_NAME`, `MFA_MAX_FAILURES`, `MFA_LOCKOUT_SECONDS` | `Aura Economics`, `5`, `900` | The name authenticator apps show; wrong two-step codes before a lockout, and its length. |
 | `LLM_MODEL`, `LLM_EFFORT`, `LLM_TIMEOUT_SECONDS` | LLM_API's default, `low`, `12` | The model behind the assistant ("Ask AI"), the plan and budget tips; how much it thinks before answering (`low` to `max`); and the per-call timeout. The code that calls it is in [`../LLM_API`](../LLM_API/README.md). A `.env` copied from the old example still sets `LLM_MODEL`: delete that line. |
-| `LLM_API_KEY_FILE`, `ANTHROPIC_API_KEY` | none, none | The Anthropic key is read from `LLM_API/APIKey.txt` (or `APIKey.txt` at the repository root). `LLM_API_KEY_FILE` names a different file to read instead; `ANTHROPIC_API_KEY` is used only when no file holds a key. Without a key the assistant and plan return `503 llm_unavailable` and budgets come back without tips; everything else works. |
+| `LLM_API_KEY_FILE`, `ANTHROPIC_API_KEY` | none, none | Put the Anthropic key in `ANTHROPIC_API_KEY` and never commit it. `LLM_API_KEY_FILE` names a file to read the key from instead; a git-ignored `LLM_API/APIKey.txt` (or `APIKey.txt` at the repository root) is read only when neither is set. Without a key the assistant and plan return `503 llm_unavailable` and budgets come back without tips; everything else works. |
 
 Generate an encryption key:
 

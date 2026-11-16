@@ -49,14 +49,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--effort", default=env("LLM_EFFORT") or DEFAULT_EFFORT, choices=EFFORT_LEVELS)
     parser.add_argument("--timeout", type=float, default=float(env("LLM_TIMEOUT_SECONDS") or DEFAULT_TIMEOUT_SECONDS), help="seconds")
     parser.add_argument("--question", default=DEFAULT_QUESTION)
-    parser.add_argument("--key-file", default=env("LLM_API_KEY_FILE") or None, help="read the key from this file instead of LLM_API/APIKey.txt")
+    parser.add_argument("--key-file", default=env("LLM_API_KEY_FILE") or None, help="read the key from this file instead of ANTHROPIC_API_KEY")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     logging.getLogger("aura_economics.llm").setLevel(logging.DEBUG)  # key location, model, timing, token counts
-    llm = build_gateway(model=args.model, effort=args.effort, timeout_seconds=args.timeout, key_file=args.key_file, fallback_key=os.environ.get("ANTHROPIC_API_KEY"))
+    llm = build_gateway(model=args.model, effort=args.effort, timeout_seconds=args.timeout, key_file=args.key_file, env_key=os.environ.get("ANTHROPIC_API_KEY"))
     if not isinstance(llm, AnthropicLLM):
-        print("No API key found. Put it in LLM_API/APIKey.txt (see LLM_API/README.md).", file=sys.stderr)
+        print("No API key found. Set ANTHROPIC_API_KEY (see LLM_API/README.md).", file=sys.stderr)
         return 2
 
     print(f"Q: {args.question}")

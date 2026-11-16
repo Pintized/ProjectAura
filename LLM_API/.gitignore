@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 build/
 .pytest_cache/
+
+# The API key never goes in git (see README.md)
+APIKey.txt

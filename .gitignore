@@ -2,5 +2,6 @@
 .DS_Store
 Thumbs.db
 
-# A stray copy of the API key file at the repository root. The team key itself is committed at LLM_API/APIKey.txt.
-/APIKey.txt
+# API keys are never committed. Use ANTHROPIC_API_KEY in backend/.env; these local key files are ignored too.
+APIKey.txt
+.env

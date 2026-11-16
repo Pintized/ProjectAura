@@ -204,7 +204,7 @@ def test_llm_is_built_from_the_key_file_and_the_settings(fresh_llm, tmp_path, mo
     key_file = tmp_path / "APIKey.txt"
     key_file.write_text("sk-ant-test-from-file\n")
     monkeypatch.setenv("LLM_API_KEY_FILE", str(key_file))
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-from-env")  # the file wins
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-from-env")  # an explicit key file wins
     monkeypatch.setenv("LLM_MODEL", "test-model")
     monkeypatch.setenv("LLM_EFFORT", "Medium")
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "7")

@@ -43,12 +43,18 @@ def test_locations_are_tried_in_order(tmp_path, monkeypatch):
     in_llm_api, at_root = tmp_path / "LLM_API" / "APIKey.txt", tmp_path / "APIKey.txt"
     in_llm_api.parent.mkdir()
     monkeypatch.setattr(keys, "DEFAULT_KEY_FILES", (in_llm_api, at_root))
-    assert resolve_api_key(fallback="sk-ant-env") == ("sk-ant-env", "the ANTHROPIC_API_KEY setting")
+    assert resolve_api_key() == (None, "nowhere")
     at_root.write_text("sk-ant-root")
-    assert resolve_api_key(fallback="sk-ant-env") == ("sk-ant-root", str(at_root))
+    assert resolve_api_key() == ("sk-ant-root", str(at_root))
     in_llm_api.write_text("sk-ant-llm-api")
-    assert resolve_api_key(fallback="sk-ant-env") == ("sk-ant-llm-api", str(in_llm_api))
     assert resolve_api_key() == ("sk-ant-llm-api", str(in_llm_api))
+
+
+def test_the_environment_key_wins_over_the_local_key_files(tmp_path, monkeypatch):
+    local = tmp_path / "APIKey.txt"
+    local.write_text("sk-ant-local")
+    monkeypatch.setattr(keys, "DEFAULT_KEY_FILES", (local,))
+    assert resolve_api_key(env_key="sk-ant-env") == ("sk-ant-env", "the ANTHROPIC_API_KEY setting")
 
 
 def test_an_explicit_key_file_replaces_the_default_locations(tmp_path, monkeypatch, caplog):
@@ -61,7 +67,7 @@ def test_an_explicit_key_file_replaces_the_default_locations(tmp_path, monkeypat
     missing = tmp_path / "missing.txt"
     assert resolve_api_key(missing) == (None, "nowhere")  # no silent fall back to the default file
     assert "does not exist" in caplog.text
-    assert resolve_api_key(str(missing), fallback="sk-ant-env")[0] == "sk-ant-env"
+    assert resolve_api_key(str(missing), env_key="sk-ant-env")[0] == "sk-ant-env"
 
 
 def test_the_key_is_never_logged(tmp_path, monkeypatch, caplog):
@@ -70,5 +76,5 @@ def test_the_key_is_never_logged(tmp_path, monkeypatch, caplog):
     path.write_text(KEY)
     monkeypatch.setattr(keys, "DEFAULT_KEY_FILES", (path,))
     assert resolve_api_key()[0] == KEY
-    resolve_api_key(tmp_path / "missing.txt", fallback=KEY)
+    resolve_api_key(tmp_path / "missing.txt", env_key=KEY)
     assert KEY not in caplog.text

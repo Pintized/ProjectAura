@@ -13,12 +13,14 @@ The backend imports this package; nothing here imports the backend. The split is
 
 ## Setup
 
-1. **Put the Anthropic API key in `LLM_API/APIKey.txt`.** The file holds just the key (`sk-ant-...`). A `NAME=key` line,
-   quotes, a label such as `Anthropic key: sk-ant-...`, and `#` comment lines are accepted too (a key inside a comment
-   line is ignored, so an old key can be kept commented out).
-   - The team's key is committed in this file, so it works after a clone; the repository is private to the team. Don't
-     paste the key anywhere else in the repo, and don't make the repository public while the key is in it.
-   - On macOS or Linux, make it private: `chmod 600 LLM_API/APIKey.txt`.
+1. **Set the Anthropic API key as `ANTHROPIC_API_KEY`** in `backend/.env` (git-ignored) or in the server's environment.
+   **Never commit the key.** Ask the project manager for the team key; don't paste it into any tracked file, issue, or chat.
+   - For local convenience you may instead put it in `LLM_API/APIKey.txt`, which git ignores. The file holds just the key
+     (`sk-ant-...`). A `NAME=key` line, quotes, a label such as `Anthropic key: sk-ant-...`, and `#` comment lines are
+     accepted too (a key inside a comment line is ignored, so an old key can be kept commented out). On macOS or Linux,
+     make it private: `chmod 600 LLM_API/APIKey.txt`.
+   - A key that was ever committed must be treated as leaked: revoke it in the Anthropic console and issue a new one.
+     Removing the file does not remove it from the git history.
 2. **Install the backend as usual, from `backend/`:** `pip install -r requirements.txt`. Its last line, `-e ../LLM_API`,
    installs this package in editable mode, so changes here take effect on the next server restart without reinstalling.
    Run pip from `backend/`, or the relative path won't resolve.
@@ -33,12 +35,12 @@ never calls the model.)
 
 ### Where the key is looked for
 
-In this order; the first file that holds a key wins:
+In this order; the first one that holds a key wins:
 
-1. `LLM_API_KEY_FILE`, if set (in `backend/.env` or the environment). When it is set, **only** that file is read.
-2. `LLM_API/APIKey.txt`
-3. `APIKey.txt` at the repository root
-4. The `ANTHROPIC_API_KEY` setting, as a fallback.
+1. `LLM_API_KEY_FILE`, if set (in `backend/.env` or the environment). When it is set, the default files below are not read.
+2. The `ANTHROPIC_API_KEY` setting. This is the normal place for the key.
+3. `LLM_API/APIKey.txt` (git-ignored)
+4. `APIKey.txt` at the repository root (git-ignored)
 
 With no key at all, the AI features switch off: the assistant and the plan return `503 llm_unavailable`, budgets come back
 without tips, and everything else works. Where the key came from (the file path, never the key) is logged at INFO level
@@ -119,7 +121,7 @@ The server log (logger `aura_economics.llm`) says what happened, without the key
 
 | Log line | Meaning |
 | --- | --- |
-| `No Anthropic API key found in ...` | No key file and no `ANTHROPIC_API_KEY`: AI features are off. |
+| `No Anthropic API key found in ...` | No `ANTHROPIC_API_KEY` and no key file: AI features are off. |
 | `Anthropic rejected the API key (HTTP 401) ... Check <source>.` | The key is wrong or revoked. Replace it in the file or setting the line names, and restart. |
 | `This API key is not allowed to use ...` / `Model ... was not found` | The key's account can't use that model, or `LLM_MODEL` is misspelled. |
 | `Anthropic rate limit reached (HTTP 429)` | Too many requests for the account's tier; users see "temporarily unavailable". |

@@ -136,14 +136,14 @@ def build_gateway(
     effort: str = DEFAULT_EFFORT,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     key_file: str | None = None,
-    fallback_key: str | None = None,
+    env_key: str | None = None,
 ) -> LLMGateway:
     """The gateway the app should use: the model when a key is found, otherwise DisabledLLM (AI features switch off).
     See keys.resolve_api_key for where the key is looked for."""
-    key, source = resolve_api_key(key_file, fallback_key)
+    key, source = resolve_api_key(key_file, env_key)
     if not key:
         looked = key_file or " and ".join(str(p) for p in DEFAULT_KEY_FILES)
-        log.warning("No Anthropic API key found in %s or ANTHROPIC_API_KEY; the assistant, plan and budget tips are off.", looked)
+        log.warning("No Anthropic API key found in ANTHROPIC_API_KEY or %s; the assistant, plan and budget tips are off.", looked)
         return DisabledLLM()
     log.info("Language model %s (effort %s), API key from %s", model, effort, source)
     if model != DEFAULT_MODEL:

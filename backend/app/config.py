@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     mfa_max_failures: int = 5  # wrong codes at sign-in before a lockout
     mfa_lockout_seconds: int = 15 * 60
 
-    # Language model (LLM_API/README.md). The key is read from LLM_API/APIKey.txt; ANTHROPIC_API_KEY is the fallback.
+    # Language model (LLM_API/README.md). The key comes from ANTHROPIC_API_KEY (or LLM_API_KEY_FILE); never commit it.
     anthropic_api_key: str | None = None
     llm_api_key_file: str | None = None  # read the key from this file instead (and only from it)
     llm_model: str = DEFAULT_MODEL
