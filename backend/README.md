@@ -55,6 +55,7 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | `POST_LINK_REFRESH_DELAY_SECONDS` | `15` | Plaid delivers older history shortly after the first import. This many seconds after linking, the server pulls once more for that bank. Negative switches it off. |
 | `LOGIN_MAX_FAILURES`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_SECONDS` | `10`, `50`, `900` | Wrong passwords allowed per (IP, email) and per IP in the window before `429 too_many_attempts`. |
 | `REGISTER_MAX_PER_IP`, `REGISTER_WINDOW_SECONDS` | `20`, `3600` | Registrations allowed per IP in the window. |
+| `ASSISTANT_MAX_PER_USER`, `PLAN_MAX_PER_USER`, `REFRESH_MAX_PER_USER`, `USAGE_WINDOW_SECONDS` | `30`, `5`, `10`, `3600` | Per-user limits on the endpoints that cost money (model or Plaid calls). Over a limit: `429 rate_limited` with `Retry-After`. |
 | `MFA_ISSUER_NAME`, `MFA_MAX_FAILURES`, `MFA_LOCKOUT_SECONDS` | `Aura Economics`, `5`, `900` | The name authenticator apps show; wrong two-step codes before a lockout, and its length. |
 | `LLM_MODEL`, `LLM_EFFORT`, `LLM_TIMEOUT_SECONDS` | LLM_API's default, `low`, `12` | The model behind the assistant ("Ask AI"), the plan and budget tips; how much it thinks before answering (`low` to `max`); and the per-call timeout. The code that calls it is in [`../LLM_API`](../LLM_API/README.md). A `.env` copied from the old example still sets `LLM_MODEL`: delete that line. |
 | `LLM_API_KEY_FILE`, `ANTHROPIC_API_KEY` | none, none | Put the Anthropic key in `ANTHROPIC_API_KEY` and never commit it. `LLM_API_KEY_FILE` names a file to read the key from instead; a git-ignored `LLM_API/APIKey.txt` (or `APIKey.txt` at the repository root) is read only when neither is set. Without a key the assistant and plan return `503 llm_unavailable` and budgets come back without tips; everything else works. |
@@ -181,6 +182,7 @@ lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs
 | 400 | `no_supported_accounts` | The institution linked, but none of its accounts can be shown (for example all lack a mask). Nothing is stored and the Plaid connection is removed. |
 | 405 | `method_not_allowed` | Wrong method for a known path. |
 | 429 | `too_many_attempts` | Sign-in or registration throttled, or two-step sign-in locked. Carries `Retry-After`. |
+| 429 | `rate_limited` | A user reached their limit for Ask AI, new plans, or account refreshes. Carries `Retry-After`. |
 | 401 | `mfa_required`, `invalid_mfa_code` | Sign-in for a user with two-step sign-in on: no code, or a wrong or reused code. |
 | 400 / 409 | `invalid_mfa_code`, `mfa_not_enrolled` / `mfa_already_enabled` | `POST /auth/mfa/verify`, `/disable` and `/enroll`. |
 | 401 | `invalid_credentials` | Wrong password sent to `/auth/mfa/verify` or `/disable` (`fieldErrors.password`). |

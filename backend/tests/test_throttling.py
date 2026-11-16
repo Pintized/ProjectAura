@@ -3,7 +3,7 @@
 import pytest
 
 from app.config import get_settings
-from tests.conftest import PASSWORD, register
+from tests.conftest import PASSWORD, new_client, register
 
 API = "/api/v1"
 EMAIL = "jordan@example.com"
@@ -134,3 +134,36 @@ def test_correct_passwords_do_not_use_up_the_per_ip_limit(client, user, limits):
         client.cookies.clear()
         assert login(client, password=PASSWORD).status_code == 200
     assert login(client).status_code == 401  # a wrong password is still checked, not throttled
+
+
+def assert_rate_limited(r):
+    assert r.status_code == 429, r.text
+    assert r.json()["error"]["code"] == "rate_limited"
+    assert int(r.headers["retry-after"]) > 0
+
+
+@pytest.mark.parametrize(
+    ("setting", "method", "path", "body"),
+    [
+        ("ASSISTANT_MAX_PER_USER", "post", "/assistant/messages", {"content": "How much did I spend?"}),
+        ("PLAN_MAX_PER_USER", "post", "/insights/plan", None),
+        ("REFRESH_MAX_PER_USER", "post", "/accounts/refresh", None),
+    ],
+)
+def test_costly_endpoints_have_a_per_user_limit(limits, linked, app, setting, method, path, body):
+    """Each call costs a model or Plaid request, so a signed-in user can't run up the bill."""
+    limits(setting, 2)
+    call = lambda c: getattr(c, method)(f"{API}{path}", **({"json": body} if body else {}))  # noqa: E731
+    for _ in range(2):
+        assert call(linked).status_code != 429
+    assert_rate_limited(call(linked))
+
+    other = new_client(app)  # the limit is per user, not global
+    register(other, email="casey@example.com", name="Casey Lee")
+    assert call(other).status_code != 429
+
+
+def test_asking_without_linked_accounts_does_not_use_the_limit(limits, client, user):
+    limits("ASSISTANT_MAX_PER_USER", 1)
+    for _ in range(3):  # a fixed reply, no model call
+        assert client.post(f"{API}/assistant/messages", json={"content": "Hi"}).status_code == 201

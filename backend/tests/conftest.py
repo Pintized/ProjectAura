@@ -12,6 +12,10 @@ os.environ.update(
         "ANTHROPIC_API_KEY": "",
         "LLM_API_KEY_FILE": os.devnull,  # an always-empty key file: tests never pick up a real LLM_API/APIKey.txt
         "POST_LINK_REFRESH_DELAY_SECONDS": "-1",  # the follow-up refresh is switched on only by the tests that cover it
+        # Usage limits are covered in test_throttling.py; elsewhere they would only get in the way of repeated calls.
+        "ASSISTANT_MAX_PER_USER": "1000",
+        "PLAN_MAX_PER_USER": "1000",
+        "REFRESH_MAX_PER_USER": "1000",
     }
 )
 

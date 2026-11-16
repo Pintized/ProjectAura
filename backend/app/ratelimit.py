@@ -10,6 +10,8 @@ from collections import deque
 
 from fastapi import Request
 
+from app.errors import rate_limited
+
 _SWEEP_EVERY = 1_000  # attempts between sweeps of keys whose window has passed
 
 
@@ -73,6 +75,13 @@ class SlidingWindowLimiter:
 
 
 limiter = SlidingWindowLimiter()
+
+
+def check_usage(key: str, limit: int, window_s: float, what: str) -> None:
+    """Counts one use of a costly feature for a user; raises 429 rate_limited once they are over the limit."""
+    wait = limiter.acquire(key, limit, window_s)
+    if wait:
+        raise rate_limited(wait, what)
 
 
 def client_ip(request: Request) -> str:

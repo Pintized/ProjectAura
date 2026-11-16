@@ -49,6 +49,14 @@ def too_many_attempts(retry_after: int) -> ApiError:
                     headers={"Retry-After": str(retry_after)})  # fmt: skip
 
 
+def rate_limited(retry_after: int, what: str) -> ApiError:
+    """A per-user usage limit (Ask AI, plans, refreshes) was reached. Not a sign-in problem, so its own code."""
+    minutes = max(1, -(-retry_after // 60))
+    when = "1 minute" if minutes == 1 else f"{minutes} minutes"
+    return ApiError(429, "rate_limited", f"You’ve reached the limit for {what}. Try again in {when}.",
+                    headers={"Retry-After": str(retry_after)})  # fmt: skip
+
+
 def not_found(message: str) -> ApiError:
     return ApiError(404, "not_found", message)
 

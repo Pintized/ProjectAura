@@ -13,6 +13,7 @@ from app.db import get_db, utcnow
 from app.deps import current_user
 from app.errors import ApiError, not_found
 from app.models import Account, InvestmentSnapshot, PlaidItem, User
+from app.ratelimit import check_usage
 from app.schemas import AccountList, ExchangeInput, ExchangeResult, LinkTokenOut, RefreshResult
 from app.security import ConfigError, decrypt_secret, encrypt_secret
 from app.services.plaid_client import PlaidError, PlaidGateway, get_plaid
@@ -166,6 +167,12 @@ def unlink_account(
 
 
 @router.post("/accounts/refresh", response_model=RefreshResult)
-def refresh_accounts(user: User = Depends(current_user), db: DbSession = Depends(get_db), plaid: PlaidGateway = Depends(get_plaid)):
+def refresh_accounts(
+    user: User = Depends(current_user),
+    db: DbSession = Depends(get_db),
+    plaid: PlaidGateway = Depends(get_plaid),
+    settings: Settings = Depends(get_settings),
+):
+    check_usage(f"refresh:{user.id}", settings.refresh_max_per_user, settings.usage_window_seconds, "account refreshes")
     refreshed_at, accounts = refresh_user(db, user.id, plaid)
     return {"refreshed_at": refreshed_at, "accounts": accounts}

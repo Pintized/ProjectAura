@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     register_max_per_ip: int = 20  # registrations per IP per window
     register_window_seconds: int = 60 * 60
 
+    # Per-user limits on the endpoints that cost money (model calls, Plaid calls). Over a limit: 429 rate_limited.
+    assistant_max_per_user: int = 30  # Ask AI questions per user per window
+    plan_max_per_user: int = 5  # plan generations per user per window
+    refresh_max_per_user: int = 10  # manual account refreshes per user per window
+    usage_window_seconds: int = 60 * 60
+
     # Two-step sign-in (TOTP). Secrets are encrypted with TOKEN_ENCRYPTION_KEY, like bank tokens.
     mfa_issuer_name: str = "Aura Economics"  # the account name authenticator apps show
     mfa_max_failures: int = 5  # wrong codes at sign-in before a lockout

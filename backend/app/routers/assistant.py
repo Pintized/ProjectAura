@@ -8,10 +8,12 @@ from llm_api.grounding import AI_DISCLAIMER
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession
 
+from app.config import Settings, get_settings
 from app.db import get_db, utcnow
 from app.deps import current_user, get_llm
 from app.errors import ApiError
 from app.models import Account, ChatMessage, User
+from app.ratelimit import check_usage
 from app.schemas import ChatHistory, SendMessageInput, SendMessageResult
 from app.services.assistant import answer_question
 from app.services.users import get_preferences
@@ -35,10 +37,13 @@ def send_message(
     user: User = Depends(current_user),
     db: DbSession = Depends(get_db),
     llm: LLMGateway = Depends(get_llm),
+    settings: Settings = Depends(get_settings),
 ):
     if not llm.is_enabled():
         raise _unavailable()
     has_accounts = db.scalar(select(Account.id).where(Account.user_id == user.id).limit(1)) is not None
+    if has_accounts:  # without accounts the reply is fixed text and the model isn't called
+        check_usage(f"assistant:{user.id}", settings.assistant_max_per_user, settings.usage_window_seconds, "AI questions")
     try:
         reply_text = answer_question(db, user, get_preferences(db, user), llm, body.content, has_accounts)
     except LLMUnavailable:

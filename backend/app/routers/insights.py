@@ -5,10 +5,12 @@ from llm_api import LLMGateway, LLMUnavailable
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from app.config import Settings, get_settings
 from app.db import get_db, utcnow
 from app.deps import current_user, get_llm
 from app.errors import ApiError, not_found
 from app.models import Account, FinancialPlan, User
+from app.ratelimit import check_usage
 from app.schemas import FinancialPlanOut
 from app.services.plan import generate_plan
 from app.services.users import get_preferences
@@ -29,11 +31,17 @@ def get_plan(user: User = Depends(current_user), db: DbSession = Depends(get_db)
 
 
 @router.post("/insights/plan", status_code=201, response_model=FinancialPlanOut)
-def create_plan(user: User = Depends(current_user), db: DbSession = Depends(get_db), llm: LLMGateway = Depends(get_llm)):
+def create_plan(
+    user: User = Depends(current_user),
+    db: DbSession = Depends(get_db),
+    llm: LLMGateway = Depends(get_llm),
+    settings: Settings = Depends(get_settings),
+):
     if not llm.is_enabled():
         raise llm_unavailable()
     if db.scalar(select(Account.id).where(Account.user_id == user.id).limit(1)) is None:
         raise ApiError(409, "no_accounts", "Link an account first so the plan has data to work from.")
+    check_usage(f"plan:{user.id}", settings.plan_max_per_user, settings.usage_window_seconds, "new plans")
     try:
         plan = generate_plan(db, user, get_preferences(db, user), llm, utcnow())
     except LLMUnavailable:

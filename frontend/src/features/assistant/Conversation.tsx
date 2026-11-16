@@ -157,7 +157,7 @@ export function Conversation({
         {failed ? (
           <Alert
             tone="bad"
-            title={isApiError(failure) && failure.isNetworkError ? errorMessage(failure) : ASSISTANT_UNAVAILABLE}
+            title={isApiError(failure) && (failure.isNetworkError || failure.code === 'rate_limited') ? errorMessage(failure) : ASSISTANT_UNAVAILABLE}
             action={
               <Button variant="secondary" size="sm" icon={<RotateCw aria-hidden className="size-4" />} onClick={onRetry}>
                 Retry
