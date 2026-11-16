@@ -16,6 +16,7 @@ import { BUDGET_ALERT_THRESHOLD } from '@/lib/constants'
 import { formatPercent } from '@/lib/format'
 import { type ThemePreference, useTheme } from '@/lib/themeContext'
 import { RadioCards, type RadioCardOption } from '@/components/ui/RadioCards'
+import { TwoStepSection } from './TwoStepSection'
 import { WhatTheAiSees } from './WhatTheAiSees'
 
 /**
@@ -36,13 +37,14 @@ const CADENCE_OPTIONS: RadioCardOption<Preferences['refreshCadence']>[] = [
   { value: 'manual', label: 'Manual only', description: 'Your data updates only when you press Refresh.' },
 ]
 
-/** Instructor-required "Settings": appearance, notifications, AI & privacy, data refresh (Scope FR3), and demo controls. */
+/** Instructor-required "Settings": appearance, two-step sign-in (Scope FR18), notifications, AI & privacy, data refresh (Scope FR3), and demo controls. */
 export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" description="Choose how Aura Economics looks, what it alerts you about, and what the AI can use. Changes save automatically." />
       <div className="flex flex-col gap-6">
         <AppearanceSection />
+        <TwoStepSection />
         <PreferenceSections />
         {DemoControls ? (
           <Suspense fallback={null}>

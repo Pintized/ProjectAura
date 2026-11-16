@@ -1,25 +1,36 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Eye, EyeOff } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useLogin } from '@/api/auth'
 import { IS_MOCK } from '@/api/config'
-import { errorMessage } from '@/api/http'
+import { errorMessage, isApiError } from '@/api/http'
 import { type LoginInput, LoginInputSchema } from '@/api/schemas'
 import { safeNext } from '@/lib/safeNext'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 
-/** UC-AUTH-02 Sign in. */
+/** Errors that mean "now enter your two-step code"; they are shown on the code field, not as a banner. */
+const CODE_ERRORS = new Set(['mfa_required', 'invalid_mfa_code'])
+
+/** UC-AUTH-02 Sign in, with the two-step code step (Scope FR18, NFR4) when the account has it on. */
 export default function LoginPage() {
   const login = useLogin()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [showPassword, setShowPassword] = useState(false)
-  const form = useForm<LoginInput>({ resolver: zodResolver(LoginInputSchema), defaultValues: { email: '', password: '' } })
+  // Set once the server says this account needs a two-step code; the code field then appears under the password.
+  const [needsCode, setNeedsCode] = useState(false)
+  const form = useForm<LoginInput>({ resolver: zodResolver(LoginInputSchema), defaultValues: { email: '', password: '', mfaCode: '' } })
   const { errors } = form.formState
+
+  const codeError = isApiError(login.error) && CODE_ERRORS.has(login.error.code) ? login.error : null
+  // Focus the code field once it has rendered, each time the server asks for a code.
+  useEffect(() => {
+    if (codeError) form.setFocus('mfaCode')
+  }, [codeError, form])
 
   // Loaded on click, never imported statically: the demo credentials live with the mock backend,
   // which a real-backend (http) build must not ship. The literal env check below lets the bundler
@@ -30,11 +41,21 @@ export default function LoginPage() {
     form.setValue('password', DEMO_PASSWORD, { shouldValidate: true })
   }
 
-  const onSubmit = form.handleSubmit((values) =>
-    login.mutate(values, {
+  const onSubmit = form.handleSubmit(({ mfaCode, ...values }) => {
+    if (needsCode && !mfaCode) {
+      form.setError('mfaCode', { message: 'Enter the code from your authenticator app, or a backup code' })
+      return
+    }
+    login.mutate(needsCode ? { ...values, mfaCode } : values, {
       onSuccess: (user) => navigate(user.onboardingComplete ? safeNext(params.get('next')) : '/onboarding', { replace: true }),
-    }),
-  )
+      onError: (error) => {
+        if (!isApiError(error) || !CODE_ERRORS.has(error.code)) return
+        setNeedsCode(true)
+        // "Enter your code" is the prompt itself the first time; only a wrong code is an error on the field.
+        if (error.code === 'invalid_mfa_code') form.setError('mfaCode', { message: error.message })
+      },
+    })
+  })
 
   return (
     <div>
@@ -51,7 +72,7 @@ export default function LoginPage() {
       ) : null}
 
       <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
-        {login.isError ? <Alert tone="bad">{errorMessage(login.error)}</Alert> : null}
+        {login.isError && !codeError ? <Alert tone="bad">{errorMessage(login.error)}</Alert> : null}
         <Field label="Email" error={errors.email?.message}>
           {({ id, describedBy, invalid }) => (
             <Input id={id} type="email" autoComplete="email" aria-describedby={describedBy} aria-invalid={invalid} {...form.register('email')} />
@@ -80,8 +101,32 @@ export default function LoginPage() {
             </div>
           )}
         </Field>
+        <p className="-mt-2 text-right text-sm">
+          <Link to="/forgot-password" className="font-medium text-accent underline underline-offset-2">
+            Forgot password?
+          </Link>
+        </p>
+        {needsCode ? (
+          <Field
+            label="Two-step code"
+            hint="Enter the 6-digit code from your authenticator app. Lost your phone? Use one of your backup codes."
+            error={errors.mfaCode?.message}
+          >
+            {({ id, describedBy, invalid }) => (
+              <Input
+                id={id}
+                autoComplete="one-time-code"
+                autoCapitalize="off"
+                spellCheck={false}
+                aria-describedby={describedBy}
+                aria-invalid={invalid}
+                {...form.register('mfaCode')}
+              />
+            )}
+          </Field>
+        ) : null}
         <Button type="submit" size="lg" loading={login.isPending} className="mt-2 w-full">
-          Sign in
+          {needsCode ? 'Verify and sign in' : 'Sign in'}
         </Button>
       </form>
       <p className="mt-6 text-center text-sm text-ink-2">

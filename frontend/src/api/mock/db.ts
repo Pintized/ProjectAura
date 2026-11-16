@@ -22,6 +22,20 @@ import { MOCK_INSTITUTIONS, generateInstitutionData } from './seed'
 export interface UserRecord extends User {
   passwordHash: string
   salt: string
+  /** Two-step sign-in. Absent until the user first sets it up (and in databases saved before it existed). */
+  mfa?: MfaRecord
+}
+export interface MfaRecord {
+  enabled: boolean
+  secret: string | null
+  lastStep: number | null
+  /** Backup codes, stored hashed like passwords. */
+  recoveryCodes: Array<{ hash: string; used: boolean }>
+}
+export interface ResetTokenRecord {
+  tokenHash: string
+  userId: string
+  expiresAt: string
 }
 export interface BudgetRecord {
   id: string
@@ -45,6 +59,13 @@ export interface MockDb {
   preferences: Record<string, Preferences>
   /** Simulates the backend's httpOnly session cookie. */
   sessionUserId: string | null
+  /** Password reset links (absent in databases saved before password reset existed). */
+  resetTokens?: ResetTokenRecord[]
+  /**
+   * Mock only: the newest reset link, so demo mode can show it on screen instead of emailing it. The real backend
+   * only ever emails the link.
+   */
+  lastResetLink?: string | null
 }
 
 export { DEMO_EMAIL, DEMO_PASSWORD } from './demo'
@@ -203,6 +224,17 @@ export function sessionUser(db: MockDb): UserRecord | null {
 
 /** Strip server-only fields before returning a user over the "wire". */
 export function toPublicUser(record: UserRecord): User {
-  const { passwordHash: _hash, salt: _salt, ...user } = record
+  const { passwordHash: _hash, salt: _salt, mfa: _mfa, ...user } = record
   return user
+}
+
+/** SHA-256 hex, for backup codes and reset tokens (only hashes are kept, as on the backend). */
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Mock only: the newest password reset link, which demo mode shows on screen. */
+export async function lastResetLink(): Promise<string | null> {
+  return (await getDb()).lastResetLink ?? null
 }

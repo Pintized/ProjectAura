@@ -28,8 +28,16 @@ export const appRoutes: RouteObject[] = [
             children: [
               { path: 'login', handle: titled('Sign in'), lazy: page(() => import('@/features/auth/LoginPage')) },
               { path: 'register', handle: titled('Create account'), lazy: page(() => import('@/features/auth/RegisterPage')) },
+              { path: 'forgot-password', handle: titled('Reset your password'), lazy: page(() => import('@/features/auth/ForgotPasswordPage')) },
             ],
           },
+        ],
+      },
+      {
+        // Outside PublicOnly: a reset link must work even in a browser that is still signed in (the reset signs it out).
+        element: <AuthLayout />,
+        children: [
+          { path: 'reset-password', handle: titled('Choose a new password'), lazy: page(() => import('@/features/auth/ResetPasswordPage')) },
         ],
       },
       {

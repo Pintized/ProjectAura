@@ -10,8 +10,12 @@ import { MOCK_BASE_PATH } from '../config'
 import {
   CreateBudgetInputSchema,
   ExchangeInputSchema,
+  ForgotPasswordInputSchema,
   LoginInputSchema,
+  MfaCodeInputSchema,
+  MfaVerifyInputSchema,
   RegisterInputSchema,
+  ResetPasswordInputSchema,
   SUMMARY_RANGES,
   SendMessageInputSchema,
   type SummaryRange,
@@ -32,8 +36,10 @@ import {
   linkInstitution,
   newId,
   sessionUser,
+  sha256Hex,
   toPublicUser,
 } from './db'
+import { matchTotp, newRecoveryCodes, newTotpSecret, normalizeRecoveryCode, otpauthUrl } from './totp'
 import { getFaults } from './faults'
 import { answerQuestion, budgetTip, generatePlan, llmLatencyMs } from './llm'
 import { MOCK_INSTITUTIONS } from './seed'
@@ -94,6 +100,48 @@ function budgetsFor(db: MockDb, user: UserRecord, month: string) {
     })
 }
 
+/* ---------------------------------------------------------------- two-step sign-in helpers */
+
+const ENTER_CODE = 'Enter the 6-digit code from your authenticator app, or one of your backup codes.'
+const BAD_CODE = 'That code didn’t work. Check your authenticator app (or your backup code) and try again.'
+const BAD_RESET_LINK = 'This reset link is invalid or has expired. Request a new one.'
+const RESET_LINK_MINUTES = 30
+
+/**
+ * Uses up an authenticator code or a backup code. The mock skips the backend's lockout after repeated wrong codes;
+ * everything else (single use, clock drift, backup codes) behaves the same.
+ */
+async function spendCode(user: UserRecord, code: string): Promise<boolean> {
+  const mfa = user.mfa
+  if (!mfa?.enabled || !mfa.secret) return false
+  if (/^\s*\d{6}\s*$/.test(code)) {
+    const step = await matchTotp(mfa.secret, code, mfa.lastStep)
+    if (step === null) return false
+    mfa.lastStep = step
+    return true
+  }
+  const normalized = normalizeRecoveryCode(code)
+  if (!normalized) return false
+  const hash = await sha256Hex(normalized)
+  const entry = mfa.recoveryCodes.find((c) => c.hash === hash && !c.used)
+  if (!entry) return false
+  entry.used = true
+  return true
+}
+
+async function replaceRecoveryCodes(user: UserRecord): Promise<string[]> {
+  const codes = newRecoveryCodes()
+  const hashes = await Promise.all(codes.map((c) => sha256Hex(normalizeRecoveryCode(c) ?? c)))
+  if (user.mfa) user.mfa.recoveryCodes = hashes.map((hash) => ({ hash, used: false }))
+  return codes
+}
+
+async function passwordMatches(user: UserRecord, password: string): Promise<boolean> {
+  return (await hashPassword(password, user.salt)) === user.passwordHash
+}
+
+const wrongPassword = () => fail(401, 'invalid_credentials', 'That password is incorrect.', { password: ['That password is incorrect.'] })
+
 export const handlers = [
   /* ---------------------------------------------------------------- auth */
   http.post(api('/auth/register'), async ({ request }) => {
@@ -137,6 +185,14 @@ export const handlers = [
     if (!user || (await hashPassword(parsed.data.password, user.salt)) !== user.passwordHash) {
       return fail(401, 'invalid_credentials', 'Email or password is incorrect.')
     }
+    if (user.mfa?.enabled) {
+      const code = parsed.data.mfaCode
+      if (!code) return fail(401, 'mfa_required', ENTER_CODE, { mfaCode: [ENTER_CODE] })
+      if (!(await spendCode(user, code))) {
+        commit(db)
+        return fail(401, 'invalid_mfa_code', BAD_CODE, { mfaCode: [BAD_CODE] })
+      }
+    }
     db.sessionUserId = user.id
     commit(db)
     return ok(toPublicUser(user))
@@ -151,6 +207,111 @@ export const handlers = [
   }),
 
   http.get(api('/auth/me'), authed(({ user }) => ok(toPublicUser(user)))),
+
+  /* ---------------------------------------------------------------- two-step sign-in */
+  http.get(
+    api('/auth/mfa'),
+    authed(({ user }) =>
+      ok({ enabled: Boolean(user.mfa?.enabled), recoveryCodesLeft: user.mfa?.enabled ? user.mfa.recoveryCodes.filter((c) => !c.used).length : 0 }),
+    ),
+  ),
+
+  http.post(
+    api('/auth/mfa/enroll'),
+    authed(({ db, user }) => {
+      if (user.mfa?.enabled) return fail(409, 'mfa_already_enabled', 'Two-step sign-in is already on.')
+      const secret = newTotpSecret()
+      user.mfa = { enabled: false, secret, lastStep: null, recoveryCodes: [] }
+      commit(db)
+      return ok({ secret, otpauthUrl: otpauthUrl(user.email, secret) })
+    }),
+  ),
+
+  http.post(
+    api('/auth/mfa/verify'),
+    authed(async ({ db, user, request }) => {
+      const parsed = MfaVerifyInputSchema.safeParse(await readJson(request))
+      if (!parsed.success) return validationError(parsed.error)
+      if (user.mfa?.enabled) return fail(409, 'mfa_already_enabled', 'Two-step sign-in is already on.')
+      if (!user.mfa?.secret) return fail(400, 'mfa_not_enrolled', 'Set up two-step sign-in first.')
+      if (!(await passwordMatches(user, parsed.data.password))) return wrongPassword()
+      const step = await matchTotp(user.mfa.secret, parsed.data.code, null)
+      if (step === null) return fail(400, 'invalid_mfa_code', BAD_CODE, { code: [BAD_CODE] })
+      user.mfa.enabled = true
+      user.mfa.lastStep = step
+      const recoveryCodes = await replaceRecoveryCodes(user)
+      commit(db)
+      return ok({ recoveryCodes })
+    }),
+  ),
+
+  http.post(
+    api('/auth/mfa/recovery-codes'),
+    authed(async ({ db, user, request }) => {
+      const parsed = MfaCodeInputSchema.safeParse(await readJson(request))
+      if (!parsed.success) return validationError(parsed.error)
+      if (!user.mfa?.enabled) return fail(400, 'mfa_not_enrolled', 'Turn on two-step sign-in first.')
+      if (!(await passwordMatches(user, parsed.data.password))) return wrongPassword()
+      if (!(await spendCode(user, parsed.data.code))) return fail(400, 'invalid_mfa_code', BAD_CODE, { code: [BAD_CODE] })
+      const recoveryCodes = await replaceRecoveryCodes(user)
+      commit(db)
+      return ok({ recoveryCodes })
+    }),
+  ),
+
+  http.post(
+    api('/auth/mfa/disable'),
+    authed(async ({ db, user, request }) => {
+      const parsed = MfaCodeInputSchema.safeParse(await readJson(request))
+      if (!parsed.success) return validationError(parsed.error)
+      if (!user.mfa?.enabled) return fail(400, 'mfa_not_enrolled', 'Two-step sign-in is already off.')
+      if (!(await passwordMatches(user, parsed.data.password))) return wrongPassword()
+      if (!(await spendCode(user, parsed.data.code))) {
+        commit(db)
+        return fail(400, 'invalid_mfa_code', BAD_CODE, { code: [BAD_CODE] })
+      }
+      delete user.mfa
+      commit(db)
+      return noContent()
+    }),
+  ),
+
+  /* ---------------------------------------------------------------- password reset */
+  http.post(api('/auth/password/forgot'), async ({ request }) => {
+    await latency()
+    const parsed = ForgotPasswordInputSchema.safeParse(await readJson(request))
+    if (!parsed.success) return validationError(parsed.error)
+    const db = await getDb()
+    const user = db.users.find((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase())
+    if (user) {
+      const token = newId('rst') + newId('k')
+      const tokenHash = await sha256Hex(token)
+      const expiresAt = new Date(Date.now() + RESET_LINK_MINUTES * 60_000).toISOString()
+      db.resetTokens = [...(db.resetTokens ?? []).filter((t) => t.userId !== user.id), { tokenHash, userId: user.id, expiresAt }]
+      // The real backend emails this link. The mock keeps it so demo mode can show it on screen.
+      db.lastResetLink = `/reset-password?token=${encodeURIComponent(token)}`
+      commit(db)
+    }
+    return noContent() // the same answer whether or not the account exists
+  }),
+
+  http.post(api('/auth/password/reset'), async ({ request }) => {
+    await latency()
+    const parsed = ResetPasswordInputSchema.safeParse(await readJson(request))
+    if (!parsed.success) return validationError(parsed.error)
+    const db = await getDb()
+    const tokenHash = await sha256Hex(parsed.data.token)
+    const entry = (db.resetTokens ?? []).find((t) => t.tokenHash === tokenHash)
+    const user = entry && db.users.find((u) => u.id === entry.userId)
+    if (!entry || !user || new Date(entry.expiresAt).getTime() <= Date.now()) return fail(400, 'invalid_reset_token', BAD_RESET_LINK)
+    user.salt = newId('salt')
+    user.passwordHash = await hashPassword(parsed.data.password, user.salt)
+    db.resetTokens = (db.resetTokens ?? []).filter((t) => t.userId !== user.id)
+    db.lastResetLink = null
+    db.sessionUserId = null // signed out everywhere
+    commit(db)
+    return noContent()
+  }),
 
   /* ---------------------------------------------------------------- profile & preferences */
   http.patch(

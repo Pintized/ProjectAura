@@ -3,6 +3,7 @@ import type { SummaryRange, TransactionQuery } from './schemas'
 /** TanStack Query cache keys. Hierarchical, so invalidating ['transactions'] hits every page/filter. */
 export const qk = {
   me: ['auth', 'me'] as const,
+  mfa: ['auth', 'mfa'] as const,
   preferences: ['me', 'preferences'] as const,
   accounts: ['accounts'] as const,
   transactionsAll: ['transactions'] as const,

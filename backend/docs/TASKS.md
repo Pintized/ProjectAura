@@ -110,7 +110,7 @@ Problems found by the checkpoints and fixed:
 
 - **Real providers were not exercised.** There were no Plaid or generator credentials in this environment. Both clients are tested against stand-in transports shaped like the real responses; a first run against the Plaid sandbox and a real key is still needed.
 - **The Plaid Link popup has not been tried in a real browser.** Its logic is covered by tests that stand in for Plaid's window, but the popup itself needs a manual run with `npm run dev:http`.
-- No password reset, no MFA screen in the frontend, and no recovery for a lost authenticator. Sign-in throttling, lockout and MFA were added in Task 8.
+- ~~No password reset, no MFA screen in the frontend, and no recovery for a lost authenticator.~~ Done in Task 11. Sign-in throttling, lockout and MFA were added in Task 8. Two-step sign-in is optional per user; NFR4 says "MFA required for login", which is a team decision still to make.
 - No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.
 - The sums-and-differences allowance in chat makes the figure check weak for small dollar amounts. It is a safety net, not proof.
 - ~~No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.~~ Done in Task 10 (the counters are per process, like sign-in throttling).
@@ -191,4 +191,16 @@ Branch `bug-fixes`, from `APIUpdate`. Each change was checked against the full b
 - [x] **Backend:** `test_demo_seed.py` seeded at a fixed date while the API reads the real clock, so it began failing after a few weeks; it now seeds relative to today.
 - [ ] **CI:** a workflow that runs the backend, LLM_API and frontend checks and an http build on every push and pull request is ready on the local `ci-workflow` branch. Pushing it needs a GitHub login with the `workflow` scope.
 
-Still open: password reset, recovery for a lost authenticator, the MFA screen in the frontend, Alembic migrations, and merging the feature branches into `main`.
+Still open: Alembic migrations, and merging the feature branches into `main`. (Password reset, backup codes and the MFA screen: Task 11.)
+
+## Task 11: Sign-in features from Scope FR18 (2026-11-16, Alex)
+
+Branch `sign-in-features`, from `bug-fixes`. Backend, LLM_API and frontend suites all pass, and both frontend builds work (the http build contains no mock code).
+
+- [x] **Two-step sign-in screen:** Settings → Two-step sign-in turns it on (QR code plus a typed key, then the first code and the password), shows the backup codes once (copy or download), replaces them, and turns it off. The sign-in page asks for the code when the account needs one.
+- [x] **Backup codes for a lost authenticator:** ten one-time codes when two-step sign-in is turned on. They work anywhere a 6-digit code does and count toward the same lockout. Only hashes are stored (`mfa_recovery_codes` table). `GET /auth/mfa` reports how many are left; Settings warns at 3 or fewer.
+- [x] **Password reset:** "Forgot password?" on the sign-in page, `/forgot-password` and `/reset-password?token=…`. The backend emails a link (SMTP settings in `.env`; without them, development servers log the email). The answer is the same whether or not the email has an account; links work once, for 30 minutes; a reset signs out every browser. Only token hashes are stored (`password_reset_tokens` table).
+- [x] The mock backend implements all of it, with real TOTP codes (checked against the RFC 6238 test vectors), so demo mode works with a real authenticator app. In demo mode the reset link is shown on screen instead of emailed.
+- New tables only, no changed columns, so existing local databases keep working.
+
+Decision for the team: NFR4 says MFA is **required** for login. It is optional per user today; making it mandatory would mean sending users without it to the setup screen after sign-in.

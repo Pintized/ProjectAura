@@ -311,7 +311,8 @@ All of these pages are part of this **first frontend pass** and are being built 
 
 | Page / route | Covers | Requirement IDs |
 | --- | --- | --- |
-| `/login`, `/register` | Sign in, create an account (with password rules), demo-account shortcut in mock mode | UC-AUTH-01, UC-AUTH-02, FR-AUTH-001, NFR-SEC-001 |
+| `/login`, `/register` | Sign in (with the two-step code step when the account has it on), create an account (with password rules), demo-account shortcut in mock mode | UC-AUTH-01, UC-AUTH-02, FR-AUTH-001, NFR-SEC-001, Scope FR18 |
+| `/forgot-password`, `/reset-password` | Ask for a reset link by email; choose a new password from the link (works signed in or out). In mock mode the link is shown on screen | Scope FR18 |
 | `/onboarding` | Questionnaire (risk tolerance, goals, income) that must be finished before the app opens | Scope FR19 (UC-DASH-01 precondition) |
 | `/dashboard` | Overview: net worth and balances, budget alerts, AI plan summary, recent activity, trends, and spending for a chosen date range; "last updated" time and a stale-data banner | UC-DASH-01 step 6, G-01, NFR-REL-001 |
 | `/accounts`, `/accounts/:accountId` | Link (Plaid sandbox), refresh, and unlink institutions; one account's details and transactions | UC-DASH-01, INT-001, FR-DASH-001 |
@@ -320,7 +321,7 @@ All of these pages are part of this **first frontend pass** and are being built 
 | `/insights` | Generate and regenerate the AI financial plan (savings goal, spending adjustment, investment comment), printable | G-02, F-03, SC-03 |
 | "Ask AI" panel (top bar, every signed-in page) | Chat assistant that answers from the user's own masked, aggregated data | UC-LLM-01, FR-LLM-001, FR-LLM-002 |
 | `/profile` | Personal info and financial profile; delete the account and all its data | Instructor-required page; DATA-USER deletion |
-| `/settings` | Appearance (theme), budget alerts, AI and privacy ("what the AI sees"), refresh cadence, demo controls | Instructor-required page |
+| `/settings` | Appearance (theme), two-step sign-in (setup, backup codes, turn off), budget alerts, AI and privacy ("what the AI sees"), refresh cadence, demo controls | Instructor-required page |
 
 ID sources: `UC-`, `FR-…-NNN`, `NFR-…-NNN`, `INT-`, `DATA-`, and `BR-` are SRS IDs. "Scope FRn" refers to the project scope document. `G-`, `F-`, `SC-`, `C-`, and `R-` are charter IDs. The [repository README](../README.md#requirement-documents) says where each document lives.
 

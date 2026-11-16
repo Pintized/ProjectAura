@@ -216,6 +216,7 @@ async def on_validation_error(_: Request, exc: RequestValidationError):
 | 503 | `mfa_unavailable` | `POST /auth/mfa/enroll`, `/verify`, `/disable`, `POST /auth/login` | *(MFA extension)* The server can't encrypt or read two-step secrets because `TOKEN_ENCRYPTION_KEY` is missing or wrong. For sign-in, this only happens for users who turned MFA on. |
 | 401 | `invalid_credentials` | `POST /auth/mfa/verify`, `POST /auth/mfa/disable` | *(MFA extension)* The password sent to change two-step sign-in is wrong. Includes `fieldErrors.password`. Not a lost session. |
 | 409 | `mfa_already_enabled` | `POST /auth/mfa/enroll`, `POST /auth/mfa/verify` | *(MFA extension)* Two-step sign-in is already on. Enrolling again is refused, so a session alone can't switch the second factor off or replace it. |
+| 400 | `invalid_reset_token` | `POST /auth/password/reset` | The reset link is unknown, already used, expired, or not the newest one sent. Message: "This reset link is invalid or has expired. Request a new one." |
 | 429 | `too_many_attempts` | `POST /auth/login`, `POST /auth/register` | Throttled. Sign-in: 10 wrong passwords per (IP, email), or 50 per IP, in 15 minutes; after the right password, 5 wrong MFA codes lock MFA for 15 minutes. Registration: 20 per IP per hour. Sends a `Retry-After` header (seconds). Message: "Too many attempts. Wait a few minutes and try again." |
 | 429 | `rate_limited` | `POST /assistant/messages`, `POST /insights/plan`, `POST /accounts/refresh` | A per-user usage limit was reached, because each call costs a model or Plaid request. Defaults per user per hour: 30 questions (only counted when the user has linked accounts), 5 plans, 10 refreshes. Sends `Retry-After` (seconds). Message names the feature and the wait, for example "You’ve reached the limit for new plans. Try again in 12 minutes." Backend only; the mock never sends it. |
 | 404 | `not_found` | `DELETE /accounts/{accountId}`, `PATCH /transactions/{id}`, `PATCH /budgets/{id}`, `DELETE /budgets/{id}`, `GET /insights/plan` | The resource doesn't exist or belongs to another user. For `GET /insights/plan`, it means no plan has been generated yet (the frontend shows its empty state with a "generate" action). |
@@ -270,6 +271,10 @@ All 26 endpoints. "Auth" means a valid session cookie is required (otherwise `40
 | Auth | POST | `/auth/login` | no | `LoginInput` | 200 `User` | 422, 401 `invalid_credentials` | UC-AUTH-02 |
 | Auth | POST | `/auth/logout` | no | none | 204 | none | UC-AUTH-01/02 |
 | Auth | GET | `/auth/me` | yes | none | 200 `User` | 401 | UC-AUTH-01/02 |
+| Auth | POST | `/auth/password/forgot` | no | `ForgotPasswordInput` | 204 | 422, 429 | Scope FR18 |
+| Auth | POST | `/auth/password/reset` | no | `ResetPasswordInput` | 204 | 400 `invalid_reset_token`, 422, 429 | Scope FR18 |
+| Auth | GET | `/auth/mfa` | yes | none | 200 `MfaStatus` | 401 | Scope FR18, NFR4 |
+| Auth | POST | `/auth/mfa/enroll`, `/verify`, `/disable`, `/recovery-codes` | yes | see §3.1 | see §3.1 | see §3.1 | Scope FR18, NFR4 |
 | Profile | PATCH | `/me` | yes | `UpdateProfileInput` | 200 `User` | 401, 422 | Scope FR19, DATA-USER |
 | Profile | DELETE | `/me` | yes | none | 204 | 401 | Scope FR20, DATA-USER |
 | Profile | GET | `/me/preferences` | yes | none | 200 `Preferences` | 401 | UC-BUD-01, FR-LLM-001, Scope FR3 |
@@ -334,15 +339,23 @@ Create an account and sign the user in.
 - **200:** The signed-in `User`.
 - **Errors:** `401 unauthorized`. The frontend reads this as "signed out", not as an error.
 
-#### MFA extension (backend only; the frontend has no MFA screen yet)
+#### Two-step sign-in (MFA; Settings → Two-step sign-in, and the code step on the sign-in page)
+
+- `GET /auth/mfa` (auth): `200 { enabled, recoveryCodesLeft }`. `recoveryCodesLeft` is 0 while MFA is off.
 
 - `POST /auth/mfa/enroll` (auth): `200 { secret, otpauthUrl }`. Show `otpauthUrl` as a QR code. MFA stays **off** until verified. Returns `409 mfa_already_enabled` once MFA is on.
-- `POST /auth/mfa/verify` (auth): body `{ code, password }` → `204`. This turns MFA on and **signs out every other browser**, including a sign-in that was still in progress. The password is required, so someone holding only a session (a browser left signed in) can't turn MFA on and lock the owner out. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `401 invalid_credentials` (wrong password, with `fieldErrors.password`), `409 mfa_already_enabled`, and `429` after 10 wrong passwords in 15 minutes.
-- `POST /auth/mfa/disable` (auth): body `{ code, password }` → `204`. This turns MFA off, deletes the secret, and signs out every other browser. The code must be fresh, and wrong codes count toward the lockout. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled` (MFA is already off), `401 invalid_credentials`, `429`.
-- A lost authenticator has no self-service recovery yet. An administrator has to turn MFA off in the database.
+- `POST /auth/mfa/verify` (auth): body `{ code, password }` → `200 { recoveryCodes }`: ten one-time backup codes such as `k7m2p-x9qtr`, shown to the user **once** (only hashes are stored). This turns MFA on and **signs out every other browser**, including a sign-in that was still in progress. The password is required, so someone holding only a session (a browser left signed in) can't turn MFA on and lock the owner out. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `401 invalid_credentials` (wrong password, with `fieldErrors.password`), `409 mfa_already_enabled`, and `429` after 10 wrong passwords in 15 minutes.
+- `POST /auth/mfa/disable` (auth): body `{ code, password }` → `204`. `code` may be a backup code. This turns MFA off, deletes the secret and the backup codes, and signs out every other browser. The code must be fresh, and wrong codes count toward the lockout. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled` (MFA is already off), `401 invalid_credentials`, `429`.
+- `POST /auth/mfa/recovery-codes` (auth): body `{ code, password }` → `200 { recoveryCodes }`. Replaces the backup codes; the old ones stop working. `code` may be a current code or a backup code. Errors: `400 invalid_mfa_code`, `400 mfa_not_enrolled`, `401 invalid_credentials`, `429`.
+- **Lost authenticator:** a backup code works anywhere a 6-digit code does (`mfaCode` at sign-in, `code` when turning MFA off or replacing codes). Each works once; spaces, dashes and capitals are ignored; wrong ones count toward the same lockout.
 - Codes are single-use: a code from a time step that was already accepted is refused (RFC 6238 §5.2), even when two sign-ins race with the same code. After 5 wrong codes at sign-in, MFA is locked for 15 minutes (`429`). The limit holds even for requests sent at the same moment.
 - The secret is stored encrypted with `TOKEN_ENCRYPTION_KEY`, like bank access tokens. Without a usable key, these endpoints return `503 mfa_unavailable`.
 - Once MFA is on, `POST /auth/login` also needs **`mfaCode`** (optional in `LoginInput`). Without it: `401 mfa_required`. Wrong: `401 invalid_mfa_code`. These 401s don't sign anyone out, because the frontend only treats `401 unauthorized` as a lost session.
+
+#### Password reset (Scope FR18)
+
+- `POST /auth/password/forgot` (no auth): body `{ email }` → `204`, **whether or not the email has an account**, so the answer never reveals which emails are registered. If it does, the server emails a link to `/reset-password?token=…` on the frontend. The link works once, for 30 minutes, and only the newest one works. Errors: `422 validation_error` (not an email), `429 too_many_attempts` (3 per address or 20 per IP an hour). The mock sends no email; in demo mode the "Check your email" page shows the link instead.
+- `POST /auth/password/reset` (no auth): body `{ token, password }` → `204`. `password` follows the registration rules (`fieldErrors.password` if not). The link is used up and **every browser is signed out**, the one making the request included. If MFA is on, it is still needed at the next sign-in. Errors: `400 invalid_reset_token` (unknown, used, expired, or not the newest), `422`, `429`.
 
 ### 3.2 Profile and preferences
 
@@ -989,4 +1002,4 @@ These came up while writing this document. None of them blocks starting work, bu
 4. **Which "today"?** *Resolved for the backend:* the current UTC date is used for ranges, months, and "current month". The mock still uses the browser's local date, so around midnight the two can differ by a day.
 5. **AI context vs. what users are told.** *Resolved 2026-10-07:* §6.1 now has a "merchant names" row (the largest recent purchases and the subscriptions the mock's chat answers use), and the Settings page lists every §6.1 row. Keep the two in sync.
 6. **Unlinking an institution.** *Resolved 2026-10-21:* the API removes one account at a time. When the last account of an institution is removed, the backend also removes the connection at Plaid and deletes its access token.
-7. **Not in this contract yet:** password reset, an MFA screen in the frontend (Scope FR18; the backend side is the §3.1 extension), and the audit log (Scope NFR7, backend-only). The scheduled daily refresh behind `refreshCadence` exists as a backend job (`backend/app/jobs.py`). The client never retries a refresh on its own. The stale-data banner promises a later check only when `refreshCadence` is `daily`; for `manual` it asks the user to press Try again. Plan export (Scope FR13) is handled in the browser through print / save as PDF.
+7. **Not in this contract yet:** the audit log (Scope NFR7, backend-only). The scheduled daily refresh behind `refreshCadence` exists as a backend job (`backend/app/jobs.py`). The client never retries a refresh on its own. The stale-data banner promises a later check only when `refreshCadence` is `daily`; for `manual` it asks the user to press Try again. Plan export (Scope FR13) is handled in the browser through print / save as PDF.

@@ -122,8 +122,54 @@ export type RegisterInput = z.infer<typeof RegisterInputSchema>
 export const LoginInputSchema = z.object({
   email: z.email('Enter a valid email address'),
   password: z.string().min(1, 'Enter your password'),
+  /** Two-step sign-in: a 6-digit code from the authenticator app, or a backup code. Only sent when the server asks. */
+  mfaCode: z.string().trim().max(16).optional(),
 })
 export type LoginInput = z.infer<typeof LoginInputSchema>
+
+/* ------------------------------------------------------------------ two-step sign-in (Scope FR18, NFR4) */
+
+export const MfaStatusSchema = z.object({
+  enabled: z.boolean(),
+  recoveryCodesLeft: z.number().int().min(0),
+})
+export type MfaStatus = z.infer<typeof MfaStatusSchema>
+
+export const MfaEnrollSchema = z.object({
+  secret: z.string().min(1),
+  /** Shown as a QR code for the authenticator app. */
+  otpauthUrl: z.string().startsWith('otpauth://'),
+})
+export type MfaEnroll = z.infer<typeof MfaEnrollSchema>
+
+/** Backup codes, shown to the user once. */
+export const MfaRecoveryCodesSchema = z.object({ recoveryCodes: z.array(z.string()) })
+export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodesSchema>
+
+/** Turning two-step sign-in on: the first code from the app proves it is set up. */
+export const MfaVerifyInputSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your app'),
+  password: z.string().min(1, 'Enter your password'),
+})
+export type MfaVerifyInput = z.infer<typeof MfaVerifyInputSchema>
+
+/** Turning it off or replacing backup codes: a current code or a backup code, plus the password. */
+export const MfaCodeInputSchema = z.object({
+  code: z.string().trim().min(1, 'Enter a code from your app or a backup code').max(16, 'That code is too long'),
+  password: z.string().min(1, 'Enter your password'),
+})
+export type MfaCodeInput = z.infer<typeof MfaCodeInputSchema>
+
+/* ------------------------------------------------------------------ password reset (Scope FR18) */
+
+export const ForgotPasswordInputSchema = z.object({ email: z.email('Enter a valid email address') })
+export type ForgotPasswordInput = z.infer<typeof ForgotPasswordInputSchema>
+
+export const ResetPasswordInputSchema = z.object({
+  token: z.string().min(1).max(128),
+  password: PasswordSchema,
+})
+export type ResetPasswordInput = z.infer<typeof ResetPasswordInputSchema>
 
 export const UpdateProfileInputSchema = z
   .object({
