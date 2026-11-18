@@ -45,7 +45,8 @@ Settings come from environment variables or `backend/.env` (see [`.env.example`]
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `APP_ENV` | `development` | `production` refuses to start without `TOKEN_ENCRYPTION_KEY` and with `COOKIE_SECURE=false`. |
-| `DATABASE_URL` | `sqlite:///./aura_economics.db` | Any SQLAlchemy URL. Tables are created at startup. |
+| `DATABASE_URL` | `sqlite:///./aura_economics.db` | Any SQLAlchemy URL. The schema is managed by migrations (see [Database migrations](#database-migrations)). |
+| `DB_AUTO_MIGRATE` | `true` | Run pending migrations when the server starts. Set `false` when several server processes share one database, and run `alembic upgrade head` once per deploy instead. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Exact origins, comma separated. A wildcard is refused at startup (it cannot be combined with credentials). |
 | `COOKIE_SECURE` | `true` | Sets the `Secure` flag on the session cookie. Browsers accept it on `http://localhost`. |
 | `SESSION_IDLE_HOURS` / `SESSION_MAX_DAYS` | `24` / `14` | Inactivity timeout and absolute session lifetime. |
@@ -111,6 +112,38 @@ python -m app.jobs daily      # both of the jobs below
 python -m app.jobs refresh    # refresh users whose refreshCadence is "daily"
 python -m app.jobs cleanup    # delete expired sign-in sessions
 ```
+
+## Database migrations
+
+The database schema is managed with [Alembic](https://alembic.sqlalchemy.org/) migrations in `migrations/versions/`. The
+server runs any pending ones when it starts, so for everyday work there is nothing to do.
+
+**When you change a model** in `app/models.py` (add a column, a table, an index):
+
+```powershell
+alembic revision --autogenerate -m "add nickname to users"   # writes migrations/versions/<id>_add_nickname_to_users.py
+```
+
+Read the new file before committing it: autogenerate can't tell a renamed column from a dropped one plus a new one, and
+a new non-nullable column on a table that has rows needs a `server_default`. Then restart the server (or run
+`alembic upgrade head`). `tests/test_migrations.py` fails if a model and the migrations disagree, so a forgotten
+migration is caught by the test suite.
+
+Other commands (all from `backend/`, using `DATABASE_URL`):
+
+```powershell
+alembic upgrade head      # apply pending migrations
+alembic current           # which migration the database is at
+alembic check             # exit with an error if the models need a new migration
+alembic downgrade -1      # undo the latest migration
+```
+
+**Databases made before migrations existed** (tables created directly from the models) are adopted automatically:
+missing tables are added and the database is marked as being at the first migration, with its data kept. One that is
+missing columns can't be matched, so startup stops and names them.
+
+**Several server processes on one database:** set `DB_AUTO_MIGRATE=false` so they don't race to migrate, and run
+`alembic upgrade head` once as a deploy step. The server then only checks that the database is up to date.
 
 ## Tests and checks
 
@@ -187,7 +220,7 @@ lives in [`../LLM_API`](../LLM_API/README.md), which `requirements.txt` installs
 - **Request bodies:** JSON only (415), at most 64 KB (413), camelCase keys only, and unknown keys are refused (422). Emails are stored as ASCII (punycode), lowercased.
 - **Plaid:** a category you set on a pending charge survives when the charge posts. If stored bank tokens can no longer be decrypted (the key was changed), refresh marks those accounts `error` (relink), and they can still be unlinked.
 - **Password rule:** the same as the frontend's form, with the same messages (10–128 characters, a letter and a number, no control characters).
-- **Old databases:** `create_all` never alters existing tables, so startup refuses a database that is missing columns and says how to fix it. For local SQLite, delete the file.
+- **Database schema:** managed by migrations, applied at startup (see [Database migrations](#database-migrations)). A database from before migrations existed is adopted with its data; one missing columns is refused with their names.
 - **Isolation:** every query is filtered by the signed-in user. Another user's id answers `404 not_found`, never `403`.
 - **Failures keep data:** a failed refresh marks accounts `stale` and keeps balances, transactions and timestamps. A failed plan keeps the previous plan. A failed chat saves neither message. Budgets never fail because of the generator.
 - **What the generator sees:** only the masked, aggregated summary built in `services/context.py` (contract section 6.1). Account names, masks, institution names, ids, email, surname and bank credentials are never included; profile answers are included only while `aiUsesProfile` is on.

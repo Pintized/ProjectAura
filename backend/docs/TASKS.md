@@ -111,7 +111,7 @@ Problems found by the checkpoints and fixed:
 - **Real providers were not exercised.** There were no Plaid or generator credentials in this environment. Both clients are tested against stand-in transports shaped like the real responses; a first run against the Plaid sandbox and a real key is still needed.
 - **The Plaid Link popup has not been tried in a real browser.** Its logic is covered by tests that stand in for Plaid's window, but the popup itself needs a manual run with `npm run dev:http`.
 - ~~No password reset, no MFA screen in the frontend, and no recovery for a lost authenticator.~~ Done in Task 11. Sign-in throttling, lockout and MFA were added in Task 8. Two-step sign-in is optional per user; NFR4 says "MFA required for login", which is a team decision still to make.
-- No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.
+- ~~No migration tool; tables are created at startup. Add Alembic before the schema changes in a deployed database.~~ Done in Task 12.
 - The sums-and-differences allowance in chat makes the figure check weak for small dollar amounts. It is a safety net, not proof.
 - ~~No per-user rate limit on the plan and chat endpoints, so a signed-in user can run up generator usage.~~ Done in Task 10 (the counters are per process, like sign-in throttling).
 - A plan that needs its one retry can take two generator calls, so worst-case latency can exceed the 15 s p95 target.
@@ -191,7 +191,7 @@ Branch `bug-fixes`, from `APIUpdate`. Each change was checked against the full b
 - [x] **Backend:** `test_demo_seed.py` seeded at a fixed date while the API reads the real clock, so it began failing after a few weeks; it now seeds relative to today.
 - [ ] **CI:** a workflow that runs the backend, LLM_API and frontend checks and an http build on every push and pull request is ready on the local `ci-workflow` branch. Pushing it needs a GitHub login with the `workflow` scope.
 
-Still open: Alembic migrations, and merging the feature branches into `main`. (Password reset, backup codes and the MFA screen: Task 11.)
+Still open: merging the feature branches into `main`. (Password reset, backup codes and the MFA screen: Task 11. Migrations: Task 12.)
 
 ## Task 11: Sign-in features from Scope FR18 (2026-11-16, Alex)
 
@@ -204,3 +204,13 @@ Branch `sign-in-features`, from `bug-fixes`. Backend, LLM_API and frontend suite
 - New tables only, no changed columns, so existing local databases keep working.
 
 Decision for the team: NFR4 says MFA is **required** for login. It is optional per user today; making it mandatory would mean sending users without it to the setup screen after sign-in.
+
+## Task 12: Database migrations (2026-11-18, Alex)
+
+Branch `database-migrations`, from `sign-in-features`. Closes issue #8.
+
+- [x] Alembic (`alembic.ini`, `migrations/`), with a first migration (`0001`) generated from the models.
+- [x] The server (and `python -m app.demo_seed`) runs pending migrations at startup (`app/migrate.py`). `DB_AUTO_MIGRATE=false` switches that to a check, for several processes on one database.
+- [x] Databases made before migrations existed are adopted: missing tables added, marked as `0001`, data kept. Missing columns still stop startup with their names.
+- [x] `tests/test_migrations.py`: the migrations build exactly the models' schema (so a model change without a migration fails the tests), they can be undone and redone, running them twice changes nothing, old databases keep their data, and the auto-migrate switch works.
+- The tests themselves still build their in-memory database straight from the models, for speed; the migration tests cover the migrations.

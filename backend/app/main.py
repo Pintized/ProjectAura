@@ -6,9 +6,10 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.db import Base, get_engine, missing_columns
+from app.db import get_engine
 from app.errors import install_error_handlers
 from app.middleware import CatchUnexpectedErrorsMiddleware, CsrfHeaderMiddleware, RequestBodyGuardMiddleware
+from app.migrate import prepare_database
 from app.routers import accounts, assistant, auth, budgets, insights, profile, summary, transactions
 
 API_PREFIX = "/api/v1"
@@ -16,16 +17,9 @@ API_PREFIX = "/api/v1"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    get_settings().validate_for_startup()
-    import app.models  # noqa: F401  (registers the tables)
-
-    engine = get_engine()
-    Base.metadata.create_all(engine)
-    if missing := missing_columns(engine):
-        raise RuntimeError(
-            f"The database was created by an older version and is missing columns: {', '.join(missing)}. "
-            "For a local SQLite database, delete the file and restart; otherwise migrate it."
-        )
+    settings = get_settings()
+    settings.validate_for_startup()
+    prepare_database(get_engine(), auto_migrate=settings.db_auto_migrate)  # runs pending migrations (app/migrate.py)
     yield
 
 

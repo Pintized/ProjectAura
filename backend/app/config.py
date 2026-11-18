@@ -13,6 +13,9 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     database_url: str = "sqlite:///./aura_economics.db"
+    # Run pending migrations when the server starts. Turn off when several server processes share one database: then
+    # run `alembic upgrade head` once per deploy, and the server only checks that the database is up to date.
+    db_auto_migrate: bool = True
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
 
     cookie_secure: bool = True

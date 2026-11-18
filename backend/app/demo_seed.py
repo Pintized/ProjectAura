@@ -22,7 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app.config import get_settings
-from app.db import Base, get_engine, missing_columns, session_factory, utcnow
+from app.db import get_engine, session_factory, utcnow
+from app.migrate import prepare_database
 from app.models import Budget, InvestmentSnapshot, PlaidItem, Preference, Transaction, User
 from app.security import hash_password
 from app.services.plaid_client import RawAccount, RawHolding, RawTransaction, TransactionDelta
@@ -182,10 +183,10 @@ def main() -> int:
     if settings.is_production:
         print("Refusing to create demo data: APP_ENV is production.", file=sys.stderr)
         return 1
-    engine = get_engine()
-    Base.metadata.create_all(engine)
-    if missing := missing_columns(engine):
-        print(f"The database is missing columns ({', '.join(missing)}). Delete the SQLite file and try again.", file=sys.stderr)
+    try:
+        prepare_database(get_engine())  # the same migrations the server runs at startup
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
         return 1
     with session_factory()() as db:
         seed_demo(db)
