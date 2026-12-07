@@ -26,7 +26,11 @@ from fastapi.testclient import TestClient
 os.environ["TOKEN_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
 from app import db as app_db  # noqa: E402
-from app.config import get_settings  # noqa: E402
+from app.config import Settings, get_settings  # noqa: E402
+
+# Tests never read a developer's backend/.env: settings come only from the environment above. Otherwise a local
+# SMTP_HOST, Plaid key or DATABASE_URL could make tests fail, or make them send real email or call real services.
+Settings.model_config["env_file"] = None
 from app.deps import get_llm  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import Base  # noqa: E402
