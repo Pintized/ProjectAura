@@ -49,3 +49,14 @@ def test_hosted_postgres_urls_use_the_installed_psycopg_driver(given, expected):
     from app.config import Settings
 
     assert Settings(database_url=given).database_url == expected
+
+
+def test_tests_ignore_a_local_env_file(tmp_path, monkeypatch):
+    """A developer's backend/.env (SMTP, Plaid, database) must never leak into the test settings."""
+    from app.config import Settings
+
+    (tmp_path / ".env").write_text("SMTP_HOST=smtp.example.com\nPLAID_ENV=production\n")
+    monkeypatch.chdir(tmp_path)
+    settings = Settings()
+    assert settings.smtp_host is None
+    assert settings.plaid_env == "sandbox"
