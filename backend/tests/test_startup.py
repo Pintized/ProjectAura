@@ -34,3 +34,18 @@ def test_a_malformed_encryption_key_stops_startup(monkeypatch):
         Settings(token_encryption_key="change-me-please").validate_for_startup()
     Settings(token_encryption_key=None).validate_for_startup()  # unset is fine in development
 
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("postgres://u:p@host/db?sslmode=require", "postgresql+psycopg://u:p@host/db?sslmode=require"),
+        ("postgresql://u:p@host/db", "postgresql+psycopg://u:p@host/db"),
+        ("postgresql+psycopg://u:p@host/db", "postgresql+psycopg://u:p@host/db"),
+        ("sqlite:///./aura_economics.db", "sqlite:///./aura_economics.db"),
+    ],
+)
+def test_hosted_postgres_urls_use_the_installed_psycopg_driver(given, expected):
+    from app.config import Settings
+
+    assert Settings(database_url=given).database_url == expected

@@ -1,0 +1,50 @@
+# Render blueprint for the backend (FastAPI). See DEPLOY.md.
+# Secrets are marked `sync: false`: Render asks for them when the blueprint is first applied, and they live only in
+# Render's dashboard, never in this repo.
+services:
+  - type: web
+    name: aura-economics-api # gives https://aura-economics-api.onrender.com; if Render adds a suffix, update frontend/vercel.json
+    runtime: python
+    plan: free
+    region: ohio # next to the Neon database (aws-us-east-2)
+    branch: main
+    buildCommand: cd backend && pip install -r requirements.txt # requirements installs ../LLM_API by relative path
+    # --proxy-headers: the per-IP sign-in limits need the visitor's address, not Render's or Vercel's proxy.
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.0"
+      - key: APP_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      # Neon's connection string (postgresql://...). The app switches it to the psycopg driver itself.
+      - key: DATABASE_URL
+        sync: false
+      # The Vercel address, e.g. https://aura-economics.vercel.app (both: exact origin, no trailing slash)
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      # A NEW Fernet key for production (don't reuse the local one). Never change it once banks are linked.
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: PLAID_ENV
+        value: sandbox # fabricated data only (BR-001)
+      - key: PLAID_CLIENT_ID
+        sync: false
+      - key: PLAID_SECRET
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false

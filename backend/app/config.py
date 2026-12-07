@@ -80,6 +80,16 @@ class Settings(BaseSettings):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _postgres_driver(cls, value: str) -> str:
+        """Hosts such as Neon, Render and Supabase hand out `postgres://` or `postgresql://` URLs. SQLAlchemy reads
+        those as the psycopg2 driver, which isn't installed, so point them at psycopg (version 3) instead."""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix):]
+        return value
+
     @field_validator("plaid_env", mode="before")
     @classmethod
     def _plaid_env(cls, value):
