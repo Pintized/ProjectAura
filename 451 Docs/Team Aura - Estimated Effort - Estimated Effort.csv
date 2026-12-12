@@ -1,0 +1,45 @@
+Aura Economics (Commerce Dash): estimated and actual effort by task,,,,,,,,,,,
+Team Aura · CS 451 Software Engineering Capstone · Commerce Bank · Fall 2026,,,,,,,,,,,
+Key: blue numbers are estimates (inputs); yellow cells are actual hours for each member to fill in; black numbers are formulas.,,,,,,,,,,,
+,,,,,,,,,,,
+Task (dependencies top to bottom),,,Role,Owner,Estimated,Estimated,Actual,Actual,Ethan,Alex,Kalvin
+,,,,(primary owner first),by task (h),sprint subtotal (h),by task (h),sprint subtotal (h),actual (h),actual (h),actual (h)
+Sprint 0,Align and prepare (Sep 21–25),,,,,13.0,,9.0,,,
+,,Project Charter,Project Manager,Ethan,4.0,,2.0,,2.0,,
+,,Requirements Document (SRS),Project Manager,Ethan,6.0,,2.0,,2.0,,
+,,Sponsor review,Project Manager,"Ethan, Alex, Kalvin",1.0,,3.0,,1.0,1.0,1.0
+,,Repository and tool setup,Developers,"Kalvin, Alex",2.0,,2.0,,,1.0,1.0
+Sprint 1,Sign-in foundation and Plaid Sandbox sync (Sep 28–Oct 9),,,,,25.0,,9.0,,,
+,,Initial architecture and database schema,Backend Engineer,Alex,5.0,,1.5,,,1.5,
+,,"FastAPI sign-in service (Argon2id, sessions)",Backend Engineer,Alex,6.0,,1.5,,,1.5,
+,,Establish Plaid Sandbox connection,Frontend Engineer,"Kalvin, Alex",6.0,,2.0,,,1.0,1.0
+,,Secure registration UI and API,Frontend Engineer,"Kalvin, Alex",4.0,,2.0,,,1.0,1.0
+,,"Sprint planning, tracking and demo",Project Manager,Ethan,4.0,,2.0,,2.0,,
+Sprint 2,AI query architecture (Oct 12–23),,,,,26.0,,7.5,,,
+,,Mask personal data and format the AI summary (JSON),Backend Engineer,Alex,5.0,,2.0,,,2.0,
+,,Chat query builder and prompts,Backend Engineer,"Alex, Kalvin",12.0,,1.5,,,1.5,
+,,Frontend first pass on a mock backend,Frontend Engineer,Kalvin,6.0,,2.0,,,,2.0
+,,AI prompt QA tests,QA,"Ethan, Kalvin",3.0,,2.0,,1.0,,1.0
+Sprint 3,Budgeting tools (Oct 26–Nov 6),,,,,26.0,,12.0,,,
+,,Budget API and repository,Backend Engineer,Alex,4.0,,1.0,,,1.0,
+,,Transaction categorization,Backend Engineer,Alex,4.0,,1.0,,,1.0,
+,,"Dashboard visualizations (net worth, spending trends)",Frontend Engineer,Kalvin,8.0,,2.0,,,,2.0
+,,Budget pages and 95% alerts,Frontend Engineer,Kalvin,4.0,,2.0,,,,2.0
+,,Architecture Document,Architect,"Alex, Ethan",4.0,,4.5,,3.0,1.5,
+,,Midsemester increment demo,Project Manager,"Ethan, Alex, Kalvin",2.0,,1.5,,0.5,0.5,0.5
+Sprint 4,Finished sign-in and integration (Nov 9–20),,,,,25.0,,14.5,,,
+,,Frontend and backend merge,Developers,"Kalvin, Alex",8.0,,3.5,,,1.5,2.0
+,,"Two-step sign-in, backup codes and password reset",Backend Engineer,Alex,8.0,,2.0,,,2.0,
+,,Bug fixes and usage limits,Backend Engineer,"Alex, Kalvin",4.0,,5.0,,,2.0,3.0
+,,Security scan pipeline,QA,"Ethan, Alex",3.0,,2.0,,1.0,1.0,
+,,UI usability test and feedback survey,UX Designer,Kalvin,2.0,,2.0,,,,2.0
+Sprint 5,Feature complete and polish (Nov 23–Dec 4),,,,,27.0,,19.0,,,
+,,Financial plan document export (save as PDF),Frontend Engineer,Kalvin,4.0,,2.0,,,,2.0
+,,Database migrations (Alembic),Backend Engineer,Alex,3.0,,1.0,,,1.0,
+,,CI pipeline and deployment,Developers,"Kalvin, Alex",5.0,,4.0,,,2.0,2.0
+,,Test Plan and Test Specification,Tester,"Ethan, Alex",5.0,,4.0,,2.0,2.0,
+,,Test Report,Tester,Ethan,3.0,,2.0,,2.0,,
+,,User Guide,Project Manager,"Ethan, Alex",3.0,,2.0,,1.0,1.0,
+,,Team effort estimation,Project Manager,Ethan,1.0,,1.0,,1.0,,
+,,Final presentation,Whole team,"Ethan, Alex, Kalvin",3.0,,3.0,,1.0,1.0,1.0
+Total,,,,,142.0,142.0,71.0,71.0,19.5,28.0,23.5
